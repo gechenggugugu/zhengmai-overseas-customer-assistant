@@ -21,6 +21,7 @@ const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;",
 const sourceName = lead => lead.sourceType === "demo" ? "模拟样本" : "真实搜索";
 const badge = lead => '<span class="badge ' + esc(lead.sourceType) + '">' + sourceName(lead) + '</span>';
 const recordFor = lead => state.records[leadKey(lead)] || {status:statuses[0], saved:false, note:"", history:[]};
+const isSaved = record => record?.saved === true;
 const options = selected => statuses.map(status => '<option' + (status === selected ? ' selected' : '') + '>' + status + '</option>').join("");
 const marketLabels = {AE:"阿联酋"};
 const marketName = market => marketLabels[market.code] || market.zh;
@@ -69,7 +70,7 @@ function visibleLeads() {
   const query = $("filter").value.trim().toLowerCase();
   const status = $("status-filter").value;
   let leads = state.page === "search" ? state.results : Object.values(state.records)
-    .filter(record => state.page === "saved" ? record.saved : record.history.length)
+    .filter(record => state.page === "saved" ? isSaved(record) : record.history.length)
     .map(record => record.lead);
   if ($("dedupe").checked) leads = uniqueLeads(leads);
   return leads.filter(lead =>
@@ -376,15 +377,15 @@ function render() {
     return '<tr><td data-label="公司与官网"><strong>' + esc(lead.name) + '</strong><small>' + link(lead.website, lead) + '</small><small>' + badge(lead) +
       '</small></td><td data-label="国家 / 地区">' + esc(lead.market || "未获取") + '</td><td data-label="客户类型与主营">' + esc(lead.type || "待核实") + '<small>' + esc(lead.business || "未获取") +
       '</small></td><td data-label="跟进状态"><span class="badge">' + esc(record.status) + '</span></td><td class="row-actions" data-label="操作">' +
-      '<button data-detail="' + index + '">详情</button><button data-save="' + index + '" aria-pressed="' + record.saved + '">' +
-      (record.saved ? "已收藏" : "收藏") + '</button></td></tr>';
+      '<button data-detail="' + index + '">详情</button><button data-save="' + index + '" aria-pressed="' + isSaved(record) + '">' +
+      (isSaved(record) ? "已收藏" : "收藏") + '</button></td></tr>';
   }).join("") || '<tr><td colspan="5" class="empty" role="status">' + esc(emptyMessage) + '</td></tr>';
   $("rows").onclick = event => {
     const button = event.target.closest("button");
     if (!button) return;
     const lead = leads[Number(button.dataset.detail ?? button.dataset.save)];
     if (button.dataset.detail !== undefined) showDetail(lead);
-    else if (updateRecord(lead, {saved:!recordFor(lead).saved})) notify(recordFor(lead).saved ? "已收藏" : "已取消收藏");
+    else if (updateRecord(lead, {saved:!isSaved(recordFor(lead))})) notify(isSaved(recordFor(lead)) ? "已收藏" : "已取消收藏");
   };
 }
 
@@ -579,7 +580,7 @@ $("export").onclick = () => {
     const contacts = record.contacts || [];
     return [sourceName(lead),lead.name,lead.website,lead.market,lead.type,lead.business,lead.contact,lead.reason,lead.source,lead.date,
       ...["name","position","socialUrl","email","verificationStatus","evidenceSource"].map(key => contacts.map(contact => contact[key] || "").join("\n")),
-      record.saved ? "是" : "否",record.status,record.note];
+      isSaved(record) ? "是" : "否",record.status,record.note];
   });
   const url = URL.createObjectURL(new Blob([xlsxEncode([headers,...rows])], {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));
   const anchor = document.createElement("a");
