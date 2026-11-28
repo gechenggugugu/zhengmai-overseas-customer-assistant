@@ -19,8 +19,10 @@
   "excluded": [
     "backend/supabase/migrations/20261127000300_search_quota_admin_edge_only.sql",
     "backend/supabase/migrations/20261127000400_configure_shelly_quota_uuid.sql",
+    "backend/deployment/staging-quota/candidate-migrations/20261129120000_preserve_owned_records_on_auth_delete.sql",
     "backend/deployment/quota-rollout/",
     "backend/.env*",
     "backend/supabase/functions/.env"
   ]
 }
+
