@@ -9,6 +9,7 @@ test("identity registry migration is identity-free, private and server gated", a
   assert.match(sql, /begin;[\s\S]*create table if not exists public\.search_quota_authorized_users/);
   assert.match(sql, /revoked_at timestamptz/);
   assert.match(sql, /create table if not exists public\.search_quota_authorization_events[\s\S]*reason text not null[\s\S]*database_role name not null/);
+  assert.doesNotMatch(sql, /actor_user_id|p_actor_user_id|authorized_by/);
   assert.match(sql, /revoke all on public\.search_quota_authorization_events from public, anon, authenticated, service_role/);
   assert.doesNotMatch(sql, /'shelly_user_id'\s*,/);
   assert.match(sql, /enable row level security/);
@@ -21,7 +22,7 @@ test("identity registry migration is identity-free, private and server gated", a
   assert.match(sql, /create or replace function public\.search_quota_revoke_special_user_authorization\([\s\S]*?p_reason text[\s\S]*?security definer set search_path = '' as \$\$/);
   assert.match(sql, /create or replace function public\.admin_set_search_quota_limits_server\([\s\S]*?security definer set search_path = '' as \$\$/);
   for (const name of ["search_quota_authorize_special_user", "search_quota_revoke_special_user_authorization"]) {
-    assert.match(sql, new RegExp(`revoke all on function public\\.${name}\\(uuid, uuid, text\\) from public, anon, authenticated, service_role`));
+    assert.match(sql, new RegExp(`revoke all on function public\\.${name}\\(uuid, text\\) from public, anon, authenticated, service_role`));
   }
   assert.match(sql, /revoke all on function public\.admin_set_shelly_user\(uuid\) from public, anon, authenticated, service_role/);
   assert.match(sql, /grant execute on function public\.admin_set_search_quota_limits_server\(uuid, integer\) to service_role/);
@@ -33,3 +34,4 @@ test("identity registry migration is identity-free, private and server gated", a
   assert.doesNotMatch(sql, /\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/i);
   assert.doesNotMatch(sql, /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
 });
+
