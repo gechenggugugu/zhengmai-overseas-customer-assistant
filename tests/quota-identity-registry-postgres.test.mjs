@@ -49,11 +49,11 @@ test("candidate identity registry preserves approved synthetic binding and suppo
           /permission denied/i
         );
         await assert.rejects(
-          db.query("select public.search_quota_authorize_special_user($1,$2,$3)", [special,admin,"Unauthorized API role test"]),
+          db.query("select public.search_quota_authorize_special_user($1,$2)", [special,"Unauthorized API role test"]),
           /permission denied/i
         );
         await assert.rejects(
-          db.query("select public.search_quota_revoke_special_user_authorization($1,$2,$3)", [special,admin,"Unauthorized API role test"]),
+          db.query("select public.search_quota_revoke_special_user_authorization($1,$2)", [special,"Unauthorized API role test"]),
           /permission denied/i
         );
       } finally { await db.exec("reset role"); }
@@ -82,12 +82,12 @@ test("candidate identity registry preserves approved synthetic binding and suppo
     // A pre-existing active binding is not silently promoted to an authorization.
     assert.equal((await status(special)).daily_limit, 5);
     assert.equal((await status(normal)).daily_limit, 5);
-    await db.query("select public.search_quota_authorize_special_user($1,$2,$3)", [special,admin,"Owner verified identity"]);
+    await db.query("select public.search_quota_authorize_special_user($1,$2)", [special,"Owner approved synthetic fixture"]);
     assert.deepEqual(await setSpecial(special), {configured:true});
     assert.equal((await status(special)).daily_limit, null);
     await assert.rejects(setSpecial(unlisted), /special_user_not_authorized/);
 
-    await db.query("select public.search_quota_authorize_special_user($1,$2,$3)", [approvedLater,admin,"Owner approved identity"]);
+    await db.query("select public.search_quota_authorize_special_user($1,$2)", [approvedLater,"Owner approved synthetic fixture"]);
     assert.deepEqual(await setSpecial(approvedLater), {configured:true});
     const specialStatus = await status(approvedLater);
     assert.equal(specialStatus.daily_limit, null);
@@ -104,19 +104,19 @@ test("candidate identity registry preserves approved synthetic binding and suppo
     assert.equal(reservation.ok, true);
     assert.equal(reservation.daily_unlimited, true);
 
-    const revoked = await db.query("select public.search_quota_revoke_special_user_authorization($1,$2,$3) as result",
-      [approvedLater,admin,"Owner revoked test access"]);
+    const revoked = await db.query("select public.search_quota_revoke_special_user_authorization($1,$2) as result",
+      [approvedLater,"Owner revoked synthetic fixture"]);
     assert.equal(revoked.rows[0].result.authorized, false);
     assert.equal((await status(approvedLater)).daily_limit, 5);
-    await db.query("select public.search_quota_authorize_special_user($1,$2,$3)", [approvedLater,admin,"Owner restored test access"]);
+    await db.query("select public.search_quota_authorize_special_user($1,$2)", [approvedLater,"Owner restored synthetic fixture"]);
     assert.equal((await status(approvedLater)).daily_limit, null);
     const {rows:[audit]} = await db.query(`
-      select count(*)::int as count,
-             count(*) filter (where actor_user_id=$2)::int as actor_count,
+       select count(*)::int as count,
+              count(*) filter (where reason <> '' and database_role = session_user)::int as role_count,
              count(*) filter (where reason <> '' and database_role = session_user)::int as reason_role_count
         from public.search_quota_authorization_events where user_id=$1
-    `, [approvedLater,admin]);
-    assert.deepEqual(audit, {count:3,actor_count:3,reason_role_count:3});
+    `, [approvedLater]);
+    assert.deepEqual(audit, {count:3,role_count:3,reason_role_count:3});
 
     const {rows:[acl]} = await db.query(`
       select has_table_privilege('anon','public.search_quota_authorized_users','select') as anon_read,
@@ -125,10 +125,11 @@ test("candidate identity registry preserves approved synthetic binding and suppo
              has_table_privilege('anon','public.search_quota_authorization_events','select') as anon_audit_read,
              has_table_privilege('authenticated','public.search_quota_authorization_events','select') as user_audit_read,
              has_table_privilege('service_role','public.search_quota_authorization_events','select') as service_audit_read,
-             has_function_privilege('service_role','public.search_quota_authorize_special_user(uuid,uuid,text)','execute') as service_can_authorize,
-             has_function_privilege('authenticated','public.search_quota_revoke_special_user_authorization(uuid,uuid,text)','execute') as user_can_revoke
+              has_function_privilege('service_role','public.search_quota_authorize_special_user(uuid,text)','execute') as service_can_authorize,
+              has_function_privilege('authenticated','public.search_quota_revoke_special_user_authorization(uuid,text)','execute') as user_can_revoke
     `);
     assert.deepEqual(acl, {anon_read:false,user_read:false,service_insert:false,anon_audit_read:false,user_audit_read:false,
       service_audit_read:false,service_can_authorize:false,user_can_revoke:false});
   } finally { await db.close(); }
 });
+
