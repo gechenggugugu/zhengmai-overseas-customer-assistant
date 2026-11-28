@@ -27,11 +27,13 @@ test("candidate identity registry preserves approved synthetic binding and suppo
     for (const name of ["20261126000100_lead_records.sql", "20261126000200_search_quota_limits.sql", "20261126000250_search_quota_access_hardening.sql", "20261126000300_search_quota_management.sql"]) {
       await db.exec(await readFile(new URL(name, migrations), "utf8"));
     }
-    const normal = randomUUID(), admin = randomUUID(), special = randomUUID(), approvedLater = randomUUID(), unlisted = randomUUID();
+    const normal = randomUUID(), admin = randomUUID(), quotaOwner = randomUUID(), special = randomUUID(), approvedLater = randomUUID(), unlisted = randomUUID();
     await db.query(`
       insert into auth.users(id,raw_app_meta_data) values
-        ($1,'{}'),($2,'{"role":"admin"}'),($3,'{}'),($4,'{}'),($5,'{}')
-    `, [normal, admin, special, approvedLater, unlisted]);
+        ($1,'{}'),($2,'{"role":"admin"}'),
+        ($3,'{"role":"admin","quota_authorization_owner":"true"}'),
+        ($4,'{}'),($5,'{}'),($6,'{}')
+    `, [normal, admin, quotaOwner, special, approvedLater, unlisted]);
     for (const name of ["20261127000100_search_quota_policy_cache.sql", "20261127000200_search_quota_server_access.sql"]) {
       await db.exec(await readFile(new URL(name, migrations), "utf8"));
     }
@@ -39,8 +41,8 @@ test("candidate identity registry preserves approved synthetic binding and suppo
                     values ('shelly',$1,$2,clock_timestamp())`, [special, admin]);
     await db.exec(await readFile(candidate, "utf8"));
 
-    // Explicitly exercise the authorization boundary, not only the ACL catalog:
-    // API roles must not be able to grant or revoke the special quota exception.
+    // Explicitly exercise the authorization boundary: table access stays private;
+    // authenticated users may call the RPC but only the trusted owner claim succeeds.
     for (const role of ["anon", "authenticated", "service_role"]) {
       await db.exec(`set role ${role}`);
       try {
@@ -48,14 +50,22 @@ test("candidate identity registry preserves approved synthetic binding and suppo
           db.query("select count(*) from public.search_quota_authorization_events"),
           /permission denied/i
         );
-        await assert.rejects(
-          db.query("select public.search_quota_authorize_special_user($1,$2)", [special,"Unauthorized API role test"]),
-          /permission denied/i
-        );
-        await assert.rejects(
-          db.query("select public.search_quota_revoke_special_user_authorization($1,$2)", [special,"Unauthorized API role test"]),
-          /permission denied/i
-        );
+        if (role === "authenticated") {
+          await db.query("select set_config('request.jwt.claim.sub',$1,false)", [normal]);
+          await assert.rejects(db.query("select public.search_quota_authorize_special_user($1,$2)",
+            [special,"Unauthorized API role test"]), {code:"42501"});
+          await assert.rejects(db.query("select public.search_quota_revoke_special_user_authorization($1,$2)",
+            [special,"Unauthorized API role test"]), {code:"42501"});
+        } else {
+          await assert.rejects(
+            db.query("select public.search_quota_authorize_special_user($1,$2)", [special,"Unauthorized API role test"]),
+            /permission denied/i
+          );
+          await assert.rejects(
+            db.query("select public.search_quota_revoke_special_user_authorization($1,$2)", [special,"Unauthorized API role test"]),
+            /permission denied/i
+          );
+        }
       } finally { await db.exec("reset role"); }
     }
 
@@ -82,12 +92,20 @@ test("candidate identity registry preserves approved synthetic binding and suppo
     // A pre-existing active binding is not silently promoted to an authorization.
     assert.equal((await status(special)).daily_limit, 5);
     assert.equal((await status(normal)).daily_limit, 5);
-    await db.query("select public.search_quota_authorize_special_user($1,$2)", [special,"Owner approved synthetic fixture"]);
+    await db.exec("set role authenticated");
+    try {
+      await db.query("select set_config('request.jwt.claim.sub',$1,false)", [quotaOwner]);
+      await db.query("select public.search_quota_authorize_special_user($1,$2)", [special,"Owner approved synthetic fixture"]);
+    } finally { await db.exec("reset role"); }
     assert.deepEqual(await setSpecial(special), {configured:true});
     assert.equal((await status(special)).daily_limit, null);
     await assert.rejects(setSpecial(unlisted), /special_user_not_authorized/);
 
-    await db.query("select public.search_quota_authorize_special_user($1,$2)", [approvedLater,"Owner approved synthetic fixture"]);
+    await db.exec("set role authenticated");
+    try {
+      await db.query("select set_config('request.jwt.claim.sub',$1,false)", [quotaOwner]);
+      await db.query("select public.search_quota_authorize_special_user($1,$2)", [approvedLater,"Owner approved synthetic fixture"]);
+    } finally { await db.exec("reset role"); }
     assert.deepEqual(await setSpecial(approvedLater), {configured:true});
     const specialStatus = await status(approvedLater);
     assert.equal(specialStatus.daily_limit, null);
@@ -104,19 +122,29 @@ test("candidate identity registry preserves approved synthetic binding and suppo
     assert.equal(reservation.ok, true);
     assert.equal(reservation.daily_unlimited, true);
 
-    const revoked = await db.query("select public.search_quota_revoke_special_user_authorization($1,$2) as result",
-      [approvedLater,"Owner revoked synthetic fixture"]);
+    await db.exec("set role authenticated");
+    let revoked;
+    try {
+      await db.query("select set_config('request.jwt.claim.sub',$1,false)", [quotaOwner]);
+      revoked = await db.query("select public.search_quota_revoke_special_user_authorization($1,$2) as result",
+        [approvedLater,"Owner revoked synthetic fixture"]);
+    } finally { await db.exec("reset role"); }
     assert.equal(revoked.rows[0].result.authorized, false);
     assert.equal((await status(approvedLater)).daily_limit, 5);
-    await db.query("select public.search_quota_authorize_special_user($1,$2)", [approvedLater,"Owner restored synthetic fixture"]);
+    await db.exec("set role authenticated");
+    try {
+      await db.query("select set_config('request.jwt.claim.sub',$1,false)", [quotaOwner]);
+      await db.query("select public.search_quota_authorize_special_user($1,$2)", [approvedLater,"Owner restored synthetic fixture"]);
+    } finally { await db.exec("reset role"); }
     assert.equal((await status(approvedLater)).daily_limit, null);
     const {rows:[audit]} = await db.query(`
        select count(*)::int as count,
-              count(*) filter (where reason <> '' and database_role = session_user)::int as role_count,
+               count(*) filter (where actor_user_id=$2)::int as owner_actor_count,
+               count(*) filter (where reason <> '' and database_role = session_user)::int as role_count,
              count(*) filter (where reason <> '' and database_role = session_user)::int as reason_role_count
         from public.search_quota_authorization_events where user_id=$1
-    `, [approvedLater]);
-    assert.deepEqual(audit, {count:3,role_count:3,reason_role_count:3});
+    `, [approvedLater,quotaOwner]);
+    assert.deepEqual(audit, {count:3,owner_actor_count:3,role_count:3,reason_role_count:3});
 
     const {rows:[acl]} = await db.query(`
       select has_table_privilege('anon','public.search_quota_authorized_users','select') as anon_read,
@@ -126,10 +154,11 @@ test("candidate identity registry preserves approved synthetic binding and suppo
              has_table_privilege('authenticated','public.search_quota_authorization_events','select') as user_audit_read,
              has_table_privilege('service_role','public.search_quota_authorization_events','select') as service_audit_read,
               has_function_privilege('service_role','public.search_quota_authorize_special_user(uuid,text)','execute') as service_can_authorize,
+              has_function_privilege('authenticated','public.search_quota_authorize_special_user(uuid,text)','execute') as owner_gate_callable,
               has_function_privilege('authenticated','public.search_quota_revoke_special_user_authorization(uuid,text)','execute') as user_can_revoke
     `);
     assert.deepEqual(acl, {anon_read:false,user_read:false,service_insert:false,anon_audit_read:false,user_audit_read:false,
-      service_audit_read:false,service_can_authorize:false,user_can_revoke:false});
+      service_audit_read:false,service_can_authorize:false,owner_gate_callable:true,user_can_revoke:true});
   } finally { await db.close(); }
 });
 
