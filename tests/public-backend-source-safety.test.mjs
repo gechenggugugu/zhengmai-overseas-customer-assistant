@@ -14,6 +14,8 @@ test("public backend allowlist excludes identity-bearing migrations and scans ev
   assert.ok(manifest.files.length >= 10);
   assert.ok(manifest.excluded.includes("backend/supabase/migrations/20261127000300_search_quota_admin_edge_only.sql"));
   assert.ok(manifest.excluded.includes("backend/supabase/migrations/20261127000400_configure_shelly_quota_uuid.sql"));
+  assert.ok(manifest.excluded.includes("backend/deployment/staging-quota/candidate-migrations/20261129120000_preserve_owned_records_on_auth_delete.sql"));
+  assert.deepEqual(manifest.files.filter(path => path.startsWith("backend/deployment/staging-quota/candidate-migrations/")), ["backend/deployment/staging-quota/candidate-migrations/20261128190000_special_quota_authorization_registry.sql"]);
   assert.ok(!manifest.files.some(path => /20261127000300_search_quota_admin_edge_only|20261127000400_configure_shelly_quota_uuid|quota-rollout|\.env/i.test(path)));
   assert.match(ignore,/^\/backend\/supabase\/migrations\/20261127000300_search_quota_admin_edge_only\.sql$/m);
   assert.match(ignore,/^\/backend\/supabase\/migrations\/20261127000400_configure_shelly_quota_uuid\.sql$/m);
@@ -26,6 +28,7 @@ test("public backend allowlist excludes identity-bearing migrations and scans ev
   assert.match(ignore,/^\/tests\/staging-deployment-safety-docs\.test\.mjs$/m);
   assert.match(ignore,/^\/tests\/staging-postgres-child-env-selftest\.ps1$/m);
   assert.match(ignore,/^\/tests\/staging-quota-postgres17-selftest\.ps1$/m);
+  assert.match(ignore,/^\/tests\/auth-delete-retention-postgres17-selftest\.ps1$/m);
   assert.ok(!manifest.files.some(path => path.startsWith("backend/deployment/staging-quota/") && !path.endsWith("20261128190000_special_quota_authorization_registry.sql")), "public backend source must exclude private Staging operations files");
   assert.match(ignore,/^\/tests\/audit-public-identity-history\.mjs$/m);
   assert.ok(!Object.keys(siteFiles).some(path => /\.sql$|migrations|quota-rollout|\.env/i.test(path)), "website release manifest must not include backend SQL or private rollout material");
