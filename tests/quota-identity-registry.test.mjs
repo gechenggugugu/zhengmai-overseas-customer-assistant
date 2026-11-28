@@ -9,7 +9,8 @@ test("identity registry migration is identity-free, private and server gated", a
   assert.match(sql, /begin;[\s\S]*create table if not exists public\.search_quota_authorized_users/);
   assert.match(sql, /revoked_at timestamptz/);
   assert.match(sql, /create table if not exists public\.search_quota_authorization_events[\s\S]*reason text not null[\s\S]*database_role name not null/);
-  assert.doesNotMatch(sql, /actor_user_id|p_actor_user_id|authorized_by/);
+  assert.match(sql, /actor_user_id uuid references auth\.users\(id\) on delete set null/);
+  assert.doesNotMatch(sql, /p_actor_user_id|authorized_by/);
   assert.match(sql, /revoke all on public\.search_quota_authorization_events from public, anon, authenticated, service_role/);
   assert.doesNotMatch(sql, /'shelly_user_id'\s*,/);
   assert.match(sql, /enable row level security/);
@@ -20,9 +21,11 @@ test("identity registry migration is identity-free, private and server gated", a
   assert.match(sql, /perform 1 from public\.search_quota_authorized_users as authorized[\s\S]*for share;[\s\S]*if not found then[\s\S]*special_user_not_authorized/);
   assert.match(sql, /create or replace function public\.search_quota_authorize_special_user\([\s\S]*?p_reason text[\s\S]*?security definer set search_path = '' as \$\$/);
   assert.match(sql, /create or replace function public\.search_quota_revoke_special_user_authorization\([\s\S]*?p_reason text[\s\S]*?security definer set search_path = '' as \$\$/);
+  assert.equal((sql.match(/raw_app_meta_data ->> 'quota_authorization_owner' = 'true'/g) || []).length, 3);
   assert.match(sql, /create or replace function public\.admin_set_search_quota_limits_server\([\s\S]*?security definer set search_path = '' as \$\$/);
   for (const name of ["search_quota_authorize_special_user", "search_quota_revoke_special_user_authorization"]) {
     assert.match(sql, new RegExp(`revoke all on function public\\.${name}\\(uuid, text\\) from public, anon, authenticated, service_role`));
+    assert.match(sql, new RegExp(`grant execute on function public\\.${name}\\(uuid, text\\) to authenticated`));
   }
   assert.match(sql, /revoke all on function public\.admin_set_shelly_user\(uuid\) from public, anon, authenticated, service_role/);
   assert.match(sql, /grant execute on function public\.admin_set_search_quota_limits_server\(uuid, integer\) to service_role/);
