@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {draftEmail, leadKey, repository, safeUrl, searchLeads, uniqueLeads, csvEncode} from "../services.mjs";
+import {draftEmail, leadKey, repository, safeUrl, searchLeads, uniqueLeads, csvEncode, xlsxEncode} from "../services.mjs";
 
 const query = {product:"商用烤箱", market:"马来西亚", type:"设备经销商", keyword:"bakery equipment", days:"30", mode:"demo"};
 
@@ -44,6 +44,47 @@ test("CSV quotes cells and neutralizes spreadsheet formulas", () => {
   assert.ok(csv.startsWith("\uFEFF"));
   assert.match(csv, /"O""Brien"/);
   assert.match(csv, /"'=HYPERLINK/);
+});
+
+test("Excel export is a valid XLSX package and keeps all lead values as safe text", () => {
+  const archive = xlsxEncode([["公司", "备注"], ["A&B <Buyer>", "=HYPERLINK(\"https://unsafe.example\")\u0001"]]);
+  const view = new DataView(archive.buffer,archive.byteOffset,archive.byteLength);
+  assert.equal(view.getUint32(0,true),0x04034b50);
+  const entries = new Map();
+  const localOffsets = new Map();
+  let offset = 0;
+  while (view.getUint32(offset,true) === 0x04034b50) {
+    const method = view.getUint16(offset + 8,true);
+    const size = view.getUint32(offset + 18,true);
+    const nameLength = view.getUint16(offset + 26,true);
+    const extraLength = view.getUint16(offset + 28,true);
+    const start = offset + 30 + nameLength + extraLength;
+    const name = new TextDecoder().decode(archive.slice(offset + 30,offset + 30 + nameLength));
+    assert.equal(method,0);
+    entries.set(name,new TextDecoder().decode(archive.slice(start,start + size)));
+    localOffsets.set(name,offset);
+    offset = start + size;
+  }
+  let centralEntries = 0;
+  while (view.getUint32(offset,true) === 0x02014b50) {
+    const nameLength = view.getUint16(offset + 28,true);
+    const extraLength = view.getUint16(offset + 30,true);
+    const commentLength = view.getUint16(offset + 32,true);
+    const name = new TextDecoder().decode(archive.slice(offset + 46,offset + 46 + nameLength));
+    assert.equal(view.getUint32(offset + 42,true),localOffsets.get(name));
+    centralEntries++;
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  assert.equal(centralEntries,5);
+  assert.equal(offset,archive.length - 22);
+  assert.equal(view.getUint32(archive.length - 22,true),0x06054b50);
+  assert.deepEqual([...entries.keys()], ["[Content_Types].xml","_rels/.rels","xl/workbook.xml","xl/_rels/workbook.xml.rels","xl/worksheets/sheet1.xml"]);
+  const sheet = entries.get("xl/worksheets/sheet1.xml");
+  assert.match(sheet, /A\&amp;B &lt;Buyer&gt;/);
+  assert.match(sheet, /=HYPERLINK/);
+  assert.doesNotMatch(sheet, /<f(?:\s|>)/i);
+  assert.doesNotMatch(sheet, /\u0001/);
+  assert.equal((sheet.match(/t="inlineStr"/g)||[]).length,4);
 });
 
 test("repository keeps favorites and follow-up history in browser storage", () => {
@@ -195,3 +236,4 @@ test("an offline edit conflict keeps the current cloud record and a local recove
     assert.equal(attempts,1);
   } finally { repository.useUser(null); repository.setCloudAdapter(null); }
 });
+
