@@ -1,5 +1,16 @@
 *.zip
+/deliverables/staging-site-preview*/
+/deliverables/staging-windows-preview*/
+/backend/supabase/migrations/20261127000400_configure_shelly_quota_uuid.sql
+/backend/supabase/migrations/20261127000300_search_quota_admin_edge_only.sql
+/tests/audit-public-identity-history.mjs
+/backend/deployment/quota-rollout/
+/backend/deployment/staging-quota/**
+!/backend/deployment/staging-quota/candidate-migrations/
+/backend/deployment/staging-quota/candidate-migrations/*
+!/backend/deployment/staging-quota/candidate-migrations/20261128190000_special_quota_authorization_registry.sql
 backend/supabase/functions/.env
 backend/.env*
 !backend/.env.example
 node_modules/
+
