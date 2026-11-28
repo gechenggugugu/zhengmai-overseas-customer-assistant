@@ -27,8 +27,10 @@ test("identity-neutral quota migration installs after 002 without the private le
     for (const name of ["20261126000100_lead_records.sql", "20261126000200_search_quota_limits.sql", "20261126000250_search_quota_access_hardening.sql", "20261126000300_search_quota_management.sql", "20261127000100_search_quota_policy_cache.sql", "20261127000200_search_quota_server_access.sql"]) {
       await db.exec(await readFile(new URL(name, migrations), "utf8"));
     }
-    const user = randomUUID(), admin = randomUUID(), special = randomUUID();
-    await db.query(`insert into auth.users(id,raw_app_meta_data) values ($1,'{}'),($2,'{"role":"admin"}'),($3,'{}')`, [user,admin,special]);
+    const user = randomUUID(), admin = randomUUID(), owner = randomUUID(), special = randomUUID();
+    await db.query(`insert into auth.users(id,raw_app_meta_data) values
+      ($1,'{}'),($2,'{"role":"admin"}'),($3,'{"role":"admin","quota_authorization_owner":"true"}'),($4,'{}')`,
+      [user,admin,owner,special]);
     await db.exec(await readFile(candidate, "utf8"));
 
     const {rows:[acl]} = await db.query(`
@@ -38,7 +40,17 @@ test("identity-neutral quota migration installs after 002 without the private le
     `);
     assert.deepEqual(acl, {old_shelly_callable:false,server_monthly_callable:true,server_special_callable:true});
 
-    await db.query("select public.search_quota_authorize_special_user($1,$2)", [special,"Owner authorized synthetic fixture"]);
+    await db.exec("set role authenticated");
+    try {
+      await db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]);
+      await db.query("select public.search_quota_authorize_special_user($1,$2)", [special,"Owner authorized synthetic fixture"]);
+    } finally { await db.exec("reset role"); }
+    await db.exec("set role authenticated");
+    try {
+      await db.query("select set_config('request.jwt.claim.sub',$1,false)", [admin]);
+      await assert.rejects(db.query("select public.search_quota_authorize_special_user($1,$2)", [randomUUID(),"Admin must not self promote"]),
+        {code:"42501"});
+    } finally { await db.exec("reset role"); }
     await db.exec("set role service_role");
     try {
       const {rows:[row]} = await db.query("select public.admin_set_shelly_user_server($1,$2) as result", [admin,special]);
