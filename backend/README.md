@@ -11,12 +11,12 @@
 - 配额界面显示今日已用/剩余、本月全项目已用/剩余、UTC 重置时间、专属账号授权状态及供应商返回的 API Credits。管理入口只有可信管理员身份才显示；数据库写 RPC 从 Auth 的 `raw_app_meta_data.role` 再校验管理员，浏览器不能直接调用管理写 RPC。管理员每日固定 60 次；可将月度上限设为 1–1000 次。
 - 搜索结果缓存 6 小时，按规范化查询和供应商的 SHA-256 键复用；缓存仅对 Edge Function 的服务端角色开放，不缓存联系人挖掘结果。缓存命中仍消耗应用搜索额度，但不会新发起供应商搜索。供应商结果另按公司标题及网站主机名去重。缓存不可用时退回正常搜索，不影响结果。
 - Supabase Edge Function：`leads-search` 验证登录用户，生成/校验每次搜索的 UUID 请求编号，使用同一编号调用预留、确认、退款 RPC，再请求搜索 API 适配器。重复提交相同编号不会再次调用供应商；页面每次新的搜索动作生成新编号。密钥以函数环境变量保存。
-- 搜索失败时返回稳定诊断码与不含内部细节的提示；函数日志按请求 ID 记录认证、额度、provider 阶段及错误分类，不记录令牌、密钥、请求内容、用户 ID、供应商 URL 或异常文本。provider 错误码包括 `search_provider_timeout`、`search_provider_http_error`、`search_provider_invalid_json`、`search_provider_not_configured` 和 `search_internal_error`。
+- 搜索失败时返回稳定诊断码与不含内部细节的提示；函数日志按请求 ID 记录认证、额度、provider 阶段及错误分类，不记录令牌、密钥、请求内容、用户 ID、供应商 URL 或异常文本。provider 错误码包括 `search_provider_timeout`、`search_provider_http_error`、`search_provider_invalid_json`、`search_provider_not_configured`、`search_provider_not_allowed` 和 `search_internal_error`。
 - 搜索供应商适配器：需选择并获准使用的搜索 API，提供兼容的 POST 接口，接收前端查询并返回 `{ "leads": [...] }`。若供应商响应格式不同，在函数中实现对应适配。结果必须保留可核验来源 URL；缺少来源的记录会被丢弃。
-- 国家/地区在 `supabase/functions/_shared/markets.json` 统一配置，包含 249 个 ISO 3166-1 两位代码及中英文名称。前端传代码，函数可兼容旧的中文或英文名称输入。Tavily 收到其支持地区的英文国家名；其他地区仍通过关键词搜索，未选市场则不指定国家。Brave 只对已确认支持的既有 11 个市场发送 ISO 代码，其余只用关键词定位，避免提交不支持的地区码。
-- Tavily 请求使用 `search_depth:"basic"` 和 `include_usage:true`。界面只显示供应商响应中可验证的 `usage.credits`；供应商未返回时显示“未提供”，不推算。Basic 与 Advanced 的 Credits 规则及账户当前套餐应以 Tavily 官方控制台为准。应用的 1000 次月额度不代表 1000 Credits，也不能保证 API 账单不超过 8 美元。
+- 国家/地区在 `supabase/functions/_shared/markets.json` 统一配置，包含 249 个 ISO 3166-1 两位代码及中英文名称。前端传代码，函数可兼容旧的中文或英文名称输入。Tavily 收到其支持地区的英文国家名；其他地区仍通过关键词搜索，未选市场则不指定国家。
+- Tavily 请求使用 `search_depth:"basic"` 和 `include_usage:true`，每次搜索/联系人操作只发一条 Basic 查询；界面只显示供应商响应中可验证的 `usage.credits`，未返回时显示“未提供”。本项目按零付费策略只建议使用 Tavily Researcher Free：官方当前列出每月 1,000 Credits、无需信用卡，Basic Search 每次 1 Credit；额度用完后请求暂停到下月重置，除非账户主动升级或启用 PAYG。应用月共享额度目标为 1,000 次；只有供应商 key 未被应用外的其他调用共用时才与免费额度名义匹配，不能据此保证供应商账户剩余额度。不得添加付款方式、启用 PAYG/自动充值或购买套餐。可选 AI 增强的 `AI_API_*` 也保持未配置，除非另有已验证的零付费来源。详见 [Tavily 定价](https://www.tavily.com/pricing)、[计费与额度](https://help.tavily.com/articles/8298987937-billing-credits-usage-limits) 和[客户应用许可](https://help.tavily.com/articles/5880393096-permitted-use-customer-applications)。
 
-`leads-search` 也支持 `{ "action":"contacts", "company":{"name":"...","website":"...","market":"MY"} }` 联系人搜索请求。它使用相同的预留、成功确认、失败退款流程，然后只发一条 Tavily basic / Brave 查询。相同请求编号重复提交会返回冲突，不会再次请求供应商。采购职位优先，同时覆盖 Owner、Founder、Managing Director、CEO。仅当公开搜索结果文本同时包含目标公司、支持职位和可识别姓名时返回候选；社交链接必须来自 LinkedIn/Facebook 结果页，邮箱必须出现在结果摘要中，电话仅从带 phone/tel/call 标签的摘要提取。结果均为待核实候选，需人工打开证据来源确认。
+`leads-search` 也支持 `{ "action":"contacts", "company":{"name":"...","website":"...","market":"MY"} }` 联系人搜索请求。它使用相同的预留、成功确认、失败退款流程，然后只发一条 Tavily Basic 查询。相同请求编号重复提交会返回冲突，不会再次请求供应商。采购职位优先，同时覆盖 Owner、Founder、Managing Director、CEO。仅当公开搜索结果文本同时包含目标公司、支持职位和可识别姓名时返回候选；社交链接必须来自 LinkedIn/Facebook 结果页，邮箱必须出现在结果摘要中，电话仅从带 phone/tel/call 标签的摘要提取。结果均为待核实候选，需人工打开证据来源确认。
 
 真实搜索目前不会使用示例客户。未配置后端、未登录或未配置搜索供应商时，真实搜索明确失败；演示样本继续标为模拟数据。供应商已接收请求但响应超时的情况下，应用额度仍会退回；供应商自身是否已计费由供应商规则决定。
 
@@ -36,11 +36,27 @@
 
 唯一允许的远端目标是 Supabase Staging `tcpwezjcuzuawvijqukl`。本地报告记录的旧只读结果不是当前状态证明；真实数据库目录、额度历史、迁移账本、函数版本及 Secrets 状态都必须在后续获批核查中重新确认。当前 PostgreSQL Session Pooler TLS/备份问题未解决，真实备份与独立恢复验证未完成，因此数据库升级门关闭。身份无关授权注册表迁移仅为本地候选，尚未部署。
 
-**不要使用**历史目录 [`backend/deployment/quota-rollout/README.md`](deployment/quota-rollout/README.md)：其中保留了历史远端操作命令及私有身份配置材料，是封存的历史材料，不是 Staging 执行指南。当前可审阅的 Staging 配额准备资料位于 [`backend/deployment/staging-quota/README.md`](deployment/staging-quota/README.md)。它只生成本地 SQL 预览、最小备份草案和隔离恢复验证；本地草案不会授权或自动执行远端操作。
+**不要使用**历史目录 [`backend/deployment/quota-rollout/README.md`](deployment/quota-rollout/README.md) 或 Staging 目录中的旧 SQL 生成器：前者保留历史远端命令及私有身份材料，后者拼接旧身份绑定迁移和旧额度假设，均已封存，仅可作为本地历史回归测试输入。不得复制其 SQL 输出到 Staging。当前状态和备份门见 [`backend/deployment/staging-quota/README.md`](deployment/staging-quota/README.md)。
 
-后续顺序：先解决 Staging 数据库安全连接；按审批进行只读 catalog/额度核验；创建最小快照并通过独立 PostgreSQL 恢复验证；再根据已核实迁移账本选择经审查的升级方案（旧 004–006 或身份无关候选，不得混用或重放）。迁移获批并验证后，才准备两个 Edge Functions 的 Staging 部署、所需 Secrets 名称核对及 Staging 网站来源/CORS 方案；每种远端变更仍分别审批。不得运行 `supabase db push`，不得把私有部署包、数据库密码、Secret 或 service-role key 放入公开网站文件。
+后续顺序：先解决 Staging 数据库安全连接；按审批进行只读 catalog/额度核验；创建最小快照并通过独立 PostgreSQL 恢复验证；然后依据已核实的远端结构与迁移历史，编写并审查一份精确的最小变更方案。不得直接重放旧身份绑定迁移，也不得把新环境候选顺序当作 Staging 实际迁移顺序。所有数据库写入、Edge Functions 部署、Secrets 修改和网站发布均须分别审批。不得运行 `supabase db push`，不得把私有部署包、数据库密码、Secret 或 service-role key 放入公开网站文件。
 
 Staging 部署前只核对所需 Secrets 名称/存在状态，不读取或记录值；函数源码来自 `backend/supabase/functions/`。此前的 OPTIONS/HTTP 状态不能证明部署源码、身份验证、Secrets 或真实搜索正常。
+
+### Edge Functions 配置依赖（仅变量名）
+
+以下清单按当前函数源码整理，不代表 Staging 已配置这些项，也不包含任何值：
+
+| 变量 | 用途 | 要求 |
+| --- | --- | --- |
+| `SUPABASE_URL` | 两个函数连接目标项目并校验登录会话 | 必需；仅应指向获批的 Staging |
+| `SUPABASE_ANON_KEY` | 两个函数调用 Auth `/user` 验证来访会话 | 必需；只能用于服务端会话验证 |
+| `SUPABASE_SERVICE_ROLE_KEY` | 搜索函数进行配额结算/缓存读写；管理函数调用管理 RPC | 必需；仅存 Supabase 函数 Secrets，不得进入网站文件 |
+| `SEARCH_API_KEY` | 搜索供应商认证 | `leads-search` 真实搜索必需 |
+| `SEARCH_PROVIDER` | 搜索供应商选择；省略时使用 `tavily` | 当前零付费部署只允许 Tavily；任何其他值都在配额预扣及搜索供应商请求前拒绝 |
+| `AI_API_URL`、`AI_API_KEY`、`AI_MODEL` | 可选的线索匹配与邮件草稿增强 | 零付费 Staging 保持未配置；只有确认来源无收费且密钥仅存服务端后才可启用；三项齐备才会调用 |
+| `APP_ORIGINS` | 两个函数允许的额外浏览器来源，逗号分隔 | 正式站点来源必需加入；本机默认仅含 `http://127.0.0.1:4173` |
+
+两函数在 `config.toml` 中关闭平台自动 JWT 门控，但各自在处理器内验证 Bearer 会话；不能据此省略验证或把 CORS 来源设为任意站点。CORS 响应允许当前 SDK 常用头以及重试/可选 trace-context 头；浏览器当前没有启用 trace propagation。Windows 本地启动默认端口被占用时可设 `ZHENGMAI_PORT`；若需从备用端口调用真实搜索，须先在获批的 Staging 函数 `APP_ORIGINS` 中精确加入对应 `http://127.0.0.1:<端口>`。这只是后端配置准备说明，本地变更不代表已修改 Staging Secrets。
 
 确认 `public-config.js` 的 `supabaseUrl` 和 publishable key 指向目标项目。公开配置可提交，但不能放 secret key、service-role key、搜索 API key 或数据库密码。管理员身份仅用 Auth `app_metadata.role=admin`，数据库从 `raw_app_meta_data.role` 再核验。
 
@@ -81,21 +97,21 @@ Staging 部署前只核对所需 Secrets 名称/存在状态，不读取或记�
 发布前也应使用 Deno 检查两个函数的类型并运行本机 HTTP 测试：
 
 ```powershell
-deno check --no-config backend/supabase/functions/leads-search/index.ts backend/supabase/functions/quota-admin/index.ts
+deno check --no-config --no-remote backend/supabase/functions/leads-search/index.ts backend/supabase/functions/quota-admin/index.ts
 deno test --no-config --allow-net=127.0.0.1 tests/edge-deno-smoke.mjs
 ```
 
-HTTP 测试使用本机 Deno 服务器及模拟上游，检查会话、来源链接、成功确认、错误退款和管理员权限。选择时间范围时，Tavily 按发布时间窗口过滤，Brave 使用对应日期范围。真实上线仍需 Staging 端到端验收。[Tavily 时间参数](https://docs.tavily.com/documentation/api-reference/endpoint/search) · [Brave Web Search 文档](https://api-dashboard.search.brave.com/app/documentation/web-search)
+HTTP 测试使用本机 Deno 服务器及模拟上游，检查会话、来源链接、成功确认、错误退款、零付费供应商白名单和管理员权限。Tavily 按发布时间窗口过滤。真实上线仍需 Staging 端到端验收。[Tavily Search API](https://docs.tavily.com/documentation/api-reference/endpoint/search)
 
 可选 AI 仅补充评分、匹配理由和英文草稿。返回项必须对应实际发给模型的来源。AI 请求不另传联系字段，搜索摘要仍作为输入证据。模型不可用时保留搜索供应商结果和规则初筛，不修改原始来源或联系方式。
 
 真实搜索和联系人挖掘失败时会在页面显示请求编号，便于管理员关联函数诊断日志。只有后端确认退款时才显示额度已退回。结算不明或网络断开时，可先刷新额度再决定是否重试。
 
-## Tavily 费用监控
+## Tavily 免费方案
 
-Edge Function 当前请求 Tavily Basic Search。官方说明显示 Basic 和 Advanced 的 Credits 消耗不同；应以每次 API 响应 `usage.credits` 及当前套餐账单为准，不把一次应用搜索等同一个 Credit。Tavily 当前定价页面列出按量价约 `$0.008/Credit`，但账户是否有免费额度、套餐和汇率/税费以控制台为准，因此 `$8` 只是预算目标，不是此应用能强制保证的上限。详见 [Tavily Search API](https://docs.tavily.com/documentation/api-reference/endpoint/search)、[Credits 说明](https://help.tavily.com/articles/8298987937-billing-credits-usage-limits) 和 [定价](https://www.tavily.com/pricing)。
+项目策略是零付费：仅使用 Tavily Researcher Free，不绑定付款方式、不打开 Pay-as-you-go (PAYG) 或自动充值、不购买套餐。官方当前列出每月 1,000 Credits、无需信用卡；Basic Search 消耗 1 Credit，额度耗尽后请求停止直至重置，除非账户所有者主动启用付费选项。官方也允许 Free Researcher 计划用于客户应用及商业用途，但免费服务按现状提供、无支持/担保，额度或功能可能变化。
 
-人工设置费用监控：登录 Tavily 控制台，在 **Usage** 查看调用和 Credits；在 **Billing / Plan** 为 Pay-as-you-go 设置每月消费上限（若当前账户和计划提供该选项），同时检查免费额度、付款方式和告警。不要启用自动充值，不要购买套餐。API Key 页面可能提供每 Key 月度使用限制，可作为额外限制；不能替代账户账单监控。官方指引：[Usage Dashboard](https://help.tavily.com/articles/7015474742-tavily-usage-dashboard)、[按量月度上限](https://help.tavily.com/articles/8280756099-how-to-set-a-limit-for-pay-as-you-go-option)、[API Key 管理](https://help.tavily.com/articles/9170796666-how-can-i-create-an-api-key)。
+应用每次搜索/联系人操作只发一条 Tavily Basic 查询。应用侧每月共享上限目标为 1,000 次，因此在 key 专用于本应用且没有其他调用时，名义上与免费 Credits 对齐；其他系统、测试或共用 key 的请求会消耗同一供应商额度，应用侧配额不等于 Tavily 账户余额。额度耗尽的供应商错误会走既有失败退款流程，不会切换到付费供应商或演示数据。可选 AI 增强 API 也不得配置为收费来源。官方依据：[定价](https://www.tavily.com/pricing)、[额度与计费](https://help.tavily.com/articles/8298987937-billing-credits-usage-limits)、[客户应用许可](https://help.tavily.com/articles/5880393096-permitted-use-customer-applications)。
 
 这些云服务设置需要所有者登录并操作。本次未创建 Supabase 项目、执行线上迁移、部署函数、启用收费功能或填入任何密钥。
 

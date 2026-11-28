@@ -4,7 +4,7 @@ import {executeReservedSearch} from "./quota-lifecycle.mjs";
 
 const corsHeaders = (origin: string | null, allowed: string[]) => ({
   "Access-Control-Allow-Origin": origin && allowed.includes(origin) ? origin : "null",
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info, x-retry-count, traceparent, tracestate, baggage",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Vary": "Origin"
 });
@@ -81,7 +81,7 @@ const safeUrl = (value: unknown) => {
     return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url.href : "";
   } catch { return ""; }
 };
-type Market = {code:string; zh:string; en:string; aliases?:string[]; tavily:boolean; brave:boolean};
+type Market = {code:string; zh:string; en:string; aliases?:string[]; tavily:boolean};
 const markets = marketData as Market[];
 const marketFor = (value: unknown) => {
   const name = String(value || "").trim().toLocaleLowerCase();
@@ -173,7 +173,11 @@ Deno.serve(async request => {
   logStage(requestId, "auth_verified");
 
   provider = Deno.env.get("SEARCH_PROVIDER") || "tavily";
-  const providerUrl = Deno.env.get("SEARCH_API_URL") || "";
+  if (provider !== "tavily") {
+    const error = Object.assign(new Error(), {code:"SEARCH_PROVIDER_NOT_ALLOWED"});
+    const diagnostic = logSearchFailure({requestId, stage:"configuration", provider, error});
+    return json({error:diagnostic.code, code:diagnostic.code, message:diagnostic.message, requestId}, 503, cors);
+  }
   const providerKey = Deno.env.get("SEARCH_API_KEY");
   stage = "configuration";
   if (!providerKey) {
@@ -181,13 +185,6 @@ Deno.serve(async request => {
     const diagnostic = logSearchFailure({requestId, stage:"configuration", provider, error});
     return json({error:diagnostic.code, code:diagnostic.code, message:diagnostic.message, requestId}, 503, cors);
   }
-  if (providerUrl) try {
-    const parsedProviderUrl = new URL(providerUrl);
-    if (parsedProviderUrl.protocol !== "https:" || parsedProviderUrl.username || parsedProviderUrl.password) {
-      return json({error:"invalid_search_provider_url"}, 503, cors);
-    }
-  } catch { return json({error:"invalid_search_provider_url"}, 503, cors); }
-
   let query: Record<string, unknown>;
   try {
     stage = "input_validation";
@@ -232,8 +229,6 @@ Deno.serve(async request => {
   if (!contactSearch && query.market && !requestedMarket) return json({error:"invalid_market"}, 400, cors);
   if (!contactSearch) query.market = requestedMarket?.code || "";
 
-  if (!["tavily", "brave"].includes(provider)) return json({error:"search_provider_not_configured"}, 503, cors);
-
   stage = "quota_reservation";
   const quotaConfig = serviceRestConfig();
   if (!quotaConfig) {
@@ -255,7 +250,7 @@ Deno.serve(async request => {
         const cached = await readCachedSearch(responseCacheKey);
         if (cached) return {...cached.response as Record<string, unknown>, usage:{provider, apiCredits:0, cacheHit:true}};
       }
-      const payload = await searchWithProvider(provider, providerUrl, providerKey, query, providerSignal);
+      const payload = await searchWithProvider(providerKey, query, providerSignal);
       logStage(requestId, "provider_response_parsed", provider);
       if (contactSearch) {
         if (!Array.isArray(payload?.contacts)) throw Object.assign(new Error(), {code:"PROVIDER_INVALID_RESPONSE"});
@@ -376,7 +371,7 @@ function companyTerms(query: Record<string, unknown>, language: string) {
   return terms[language] || `${product} ${type}`;
 }
 
-async function searchWithProvider(provider: string, endpoint: string, key: string, query: Record<string, unknown>, signal?: AbortSignal) {
+async function searchWithProvider(key: string, query: Record<string, unknown>, signal?: AbortSignal) {
   // One authenticated request consumes one quota unit. Keep provider calls at one
   // basic search (one Tavily credit) so quota and external usage stay aligned.
   const languages = ["en"];
@@ -387,24 +382,13 @@ async function searchWithProvider(provider: string, endpoint: string, key: strin
   const startDate = days ? new Date(now - days * 86_400_000).toISOString().slice(0, 10) : undefined;
   const searches = await Promise.all(languages.map(async language => {
     const text = companyTerms(query, language);
-    let response: Response;
-    if (provider === "tavily") {
-      response = await fetch(endpoint || "https://api.tavily.com/search", {
-        method:"POST", headers:{Authorization:`Bearer ${key}`, "Content-Type":"application/json"},
-        body:JSON.stringify({query:text, search_depth:"basic", max_results:10, topic:"general", language,
-          country:selectedMarket?.tavily ? selectedMarket.en.toLocaleLowerCase() : null, include_answer:false, include_usage:true,
-          ...(startDate ? {start_date:startDate, end_date:endDate, filter_by_published_date:true} : {})}),
-        redirect:"error", signal:signal || AbortSignal.timeout(20_000)
-      });
-    } else if (provider === "brave") {
-      const url = new URL(endpoint || "https://api.search.brave.com/res/v1/web/search");
-      url.searchParams.set("q", text); url.searchParams.set("count", "10");
-      if (selectedMarket?.brave) url.searchParams.set("country", selectedMarket.code);
-      if (startDate) url.searchParams.set("freshness", `${startDate}to${endDate}`);
-      url.searchParams.set("search_lang", language);
-      response = await fetch(url, {headers:{"X-Subscription-Token":key}, redirect:"error",
-        signal:signal || AbortSignal.timeout(20_000)});
-    } else throw new Error("unsupported_provider");
+    const response = await fetch("https://api.tavily.com/search", {
+      method:"POST", headers:{Authorization:`Bearer ${key}`, "Content-Type":"application/json"},
+      body:JSON.stringify({query:text, search_depth:"basic", max_results:10, topic:"general", language,
+        country:selectedMarket?.tavily ? selectedMarket.en.toLocaleLowerCase() : null, include_answer:false, include_usage:true,
+        ...(startDate ? {start_date:startDate, end_date:endDate, filter_by_published_date:true} : {})}),
+      redirect:"error", signal:signal || AbortSignal.timeout(20_000)
+    });
     if (!response.ok) throw Object.assign(new Error(), {code:"PROVIDER_HTTP_ERROR", status:response.status});
     let data: Record<string, unknown>;
     try {
@@ -416,9 +400,7 @@ async function searchWithProvider(provider: string, endpoint: string, key: strin
       if (signal?.aborted) throw signal.reason;
       throw Object.assign(new Error(), {code:"PROVIDER_INVALID_JSON", cause:error});
     }
-    const braveWeb = data.web && typeof data.web === "object" && !Array.isArray(data.web)
-      ? data.web as Record<string, unknown> : null;
-    const items = provider === "tavily" ? data.results : braveWeb?.results;
+    const items = data.results;
     if (!Array.isArray(items) || items.some((item: unknown) => {
       if (!item || typeof item !== "object" || Array.isArray(item)) return true;
       const result = item as Record<string, unknown>;
@@ -428,13 +410,13 @@ async function searchWithProvider(provider: string, endpoint: string, key: strin
       throw Object.assign(new Error(), {code:"PROVIDER_INVALID_RESPONSE"});
     }
     const usage = data.usage && typeof data.usage === "object" ? data.usage as Record<string, unknown> : null;
-    const apiCredits = provider === "tavily" && usage && Number.isInteger(usage.credits) && Number(usage.credits) >= 0
+    const apiCredits = usage && Number.isInteger(usage.credits) && Number(usage.credits) >= 0
       ? Number(usage.credits) : null;
     return {items:items.map((item: Record<string, unknown>) => ({item, language})), apiCredits};
   }));
   const seen = new Set<string>();
   const flat = searches.flatMap(search => search.items);
-  const apiCredits = provider === "tavily" && searches.every(search => search.apiCredits !== null)
+  const apiCredits = searches.every(search => search.apiCredits !== null)
     ? searches.reduce((sum, search) => sum + (search.apiCredits || 0), 0) : null;
   if (query.action === "contacts") {
     const company = query.company as Record<string, unknown>;

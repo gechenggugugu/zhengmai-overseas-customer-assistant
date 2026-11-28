@@ -1,6 +1,7 @@
 // Safe, stable diagnostics shared by the Edge Function and Node tests.
 export function classifySearchFailure(error) {
   if (error?.code === "SEARCH_CONFIG_MISSING") return {code:"search_provider_not_configured", message:"搜索服务尚未完成配置，请联系管理员。"};
+  if (error?.code === "SEARCH_PROVIDER_NOT_ALLOWED") return {code:"search_provider_not_allowed", message:"当前部署只允许已批准的免费搜索供应商配置。"};
   if (error?.code === "PROVIDER_HTTP_ERROR") return {code:"search_provider_http_error", message:"搜索供应商暂时拒绝了请求，请稍后重试。"};
   if (error instanceof SyntaxError || error?.code === "PROVIDER_JSON_INVALID" || error?.code === "PROVIDER_INVALID_JSON") return {code:"search_provider_invalid_json", message:"搜索供应商返回了无法读取的数据，请稍后重试。"};
   if (error?.code === "PROVIDER_INVALID_RESPONSE") return {code:"search_provider_invalid_response", message:"搜索供应商返回的数据格式无效，请稍后重试。"};

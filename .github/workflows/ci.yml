@@ -29,3 +29,5 @@ jobs:
           deno-version: v2.9.8
       - name: Type check Edge Functions without remote imports
         run: deno check --no-config --no-remote backend/supabase/functions/leads-search/index.ts backend/supabase/functions/quota-admin/index.ts
+      - name: Exercise Edge Function with mocked Auth and provider
+        run: deno test --no-config --allow-net=127.0.0.1 tests/edge-deno-smoke.mjs

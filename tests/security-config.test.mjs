@@ -38,7 +38,7 @@ test("usage tables have RLS enabled, no client grants, and are accessed by the d
   assert.match(quotaFn,/security definer[\s\S]*?set search_path = ''/);
 });
 
-test("legacy quota RPC is removed and administrator mutations are service-role only", async () => {
+test("identity-neutral candidate removes legacy quota RPCs and keeps administrator mutations server-only", async () => {
   const sql=await read("../backend/deployment/staging-quota/candidate-migrations/20261128190000_special_quota_authorization_registry.sql");
   assert.match(sql,/drop function if exists public\.consume_search_daily_limit\(\)/i);
   assert.match(sql,/revoke all on function public\.admin_set_search_quota_limits\(integer\) from public, anon, authenticated, service_role/i);
@@ -87,22 +87,41 @@ test("browser hardening declares a restrictive CSP and does not persist auth tok
   const html=await read("../index.html");
   const auth=await read("../cloud-storage.mjs");
   assert.match(html,/Content-Security-Policy/);
+  assert.match(html,/script-src 'self' https:\/\/cdn\.jsdelivr\.net\/npm\/@supabase\/supabase-js\@2\.119\.2\/dist\/umd\/supabase\.js/);
+  assert.doesNotMatch(html,/script-src[^"']*https:\/\/cdn\.jsdelivr\.net(?:\s|;)/);
+  assert.match(html,/supabase-js@2\.119\.2\/dist\/umd\/supabase\.js/);
+  assert.match(html,/integrity="sha384-A97u3Qnt9GZHURO9YJZRe7VQgGUeFzcv6I1oIGnUTxQrCxnpQMwR0\/G8F2zt9abZ" crossorigin="anonymous"/);
   assert.match(auth,/flowType:"pkce"/);
   assert.match(auth,/globalThis\.sessionStorage/);
   assert.doesNotMatch(auth,/localStorage/);
 });
 
-test("search function contains replaceable Tavily and Brave adapters and never fabricates contacts", async () => {
+test("search function enforces the Tavily-only zero-cost provider and never fabricates contacts", async () => {
   const fn=await read("../backend/supabase/functions/leads-search/index.ts");
-  assert.match(fn,/provider === "tavily"/);
-  assert.match(fn,/provider === "brave"/);
-  // One Tavily basic request per user action keeps the 150-search quota to
-  // at most 150 Tavily credits rather than silently multiplying provider use.
+  assert.match(fn,/if \(provider !== "tavily"\)/);
+  assert.doesNotMatch(fn,/api\.search\.brave\.com|X-Subscription-Token/);
+  // One Tavily basic request per action avoids silently multiplying provider
+  // calls; actual Credits remain the value reported by the provider response.
   assert.match(fn,/const languages = \["en"\]/);
   assert.ok(fn.includes("content.match(/[A-Z0-9._%+-]+@"));
   assert.match(fn,/contact:emails\[0\] \|\| ""/);
   assert.match(fn,/source:url/);
   assert.match(fn,/matchScore:score/);
+});
+
+test("search provider guidance uses a no-charge Tavily plan and does not recommend PAYG", async () => {
+  const docs=await read("../backend/README.md");
+  const fn=await read("../backend/supabase/functions/leads-search/index.ts");
+  assert.match(docs,/Tavily Researcher Free/);
+  assert.match(docs,/1,000 Credits/);
+  assert.match(docs,/无需信用卡/);
+  assert.match(docs,/不得添加付款方式、启用 PAYG\/自动充值或购买套餐/);
+  assert.match(docs,/SEARCH_PROVIDER.*任何其他值都在配额预扣及搜索供应商请求前拒绝/);
+  assert.doesNotMatch(docs,/SEARCH_API_URL/);
+  assert.doesNotMatch(docs,/为 Pay-as-you-go 设置每月消费上限/);
+  assert.match(fn,/search_depth:"basic"/);
+  assert.match(fn,/include_usage:true/);
+  assert.match(fn,/const languages = \["en"\]/);
 });
 
 test("contact discovery reuses the authenticated quota path and searches both targets", async () => {
