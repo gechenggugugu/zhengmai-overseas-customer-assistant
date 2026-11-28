@@ -1,4 +1,4 @@
-import {config, statuses, searchLeads, searchCompanyContacts, uniqueLeads, leadKey, repository, draftEmail, csvEncode, safeUrl} from "./services.mjs";
+import {config, statuses, searchLeads, searchCompanyContacts, uniqueLeads, leadKey, repository, draftEmail, xlsxEncode, safeUrl} from "./services.mjs";
 import {createCloudStore} from "./cloud-storage.mjs";
 const markets = await fetch("./backend/supabase/functions/_shared/markets.json", {cache:"force-cache"}).then(response => {
   if (!response.ok) throw new Error("market_config_unavailable");
@@ -272,8 +272,22 @@ if (cloud.isConfigured()) {
       }
     });
   };
-  $("cloud-signout").onclick = async () => {
-    try { await cloud.signOut(); } finally { await applyCloudSession(null); }
+  $("cloud-signout").onclick = async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    button.textContent = "正在退出…";
+    $("cloud-state").textContent = "正在退出…";
+    try {
+      await cloud.signOut();
+      await applyCloudSession(null);
+      notify("已退出云端账号。");
+    } catch {
+      $("cloud-state").textContent = "退出失败，当前登录状态可能仍有效";
+      notify("退出失败，请检查网络后重试；当前账号状态未更改。");
+    } finally {
+      button.disabled = false;
+      button.textContent = "退出登录";
+    }
   };
   $("guest-import").onclick = async () => {
     const generation = cloudSessionGeneration;
@@ -562,10 +576,10 @@ $("export").onclick = () => {
       ...["name","position","socialUrl","email","verificationStatus","evidenceSource"].map(key => contacts.map(contact => contact[key] || "").join("\n")),
       record.saved ? "是" : "否",record.status,record.note];
   });
-  const url = URL.createObjectURL(new Blob([csvEncode([headers,...rows])], {type:"text/csv;charset=utf-8"}));
+  const url = URL.createObjectURL(new Blob([xlsxEncode([headers,...rows])], {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = "正麦客户线索-" + (leads.every(l => l.sourceType === "demo") ? "模拟样本" : "按数据类型区分") + ".csv";
+  anchor.download = "正麦客户线索-" + (leads.every(l => l.sourceType === "demo") ? "模拟样本" : "按数据类型区分") + ".xlsx";
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   notify("已导出当前筛选结果");
@@ -574,3 +588,4 @@ fillExample();
 $("search-button").disabled = false;
 $("startup-note").hidden = true;
 form.requestSubmit();
+
