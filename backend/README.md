@@ -73,6 +73,7 @@ Staging 部署前只核对所需 Secrets 名称/存在状态，不读取或记�
 - [ ] 核对 Staging 项目 ID 与 `public-config.js` 一致，并确认当前迁移历史；不假设迁移账本或任何迁移已执行。
 - [ ] 只读检查额度表 RLS、`consume_search_daily_limit()` 是否仍存在，并按文件内容核对历史上被统称为 004–006 的迁移组。该组的旧管理员收口文件含身份绑定逻辑且保持私有排除；公开源中的身份中性授权候选是另一独立文件，不能用旧简称推断它的执行状态或顺序。一次性身份绑定数据变更不属于结构迁移，不得进入公开迁移清单。
 - [ ] 若单独批准专属额度授权，使用独立 owner 控制的授权注册表；账号身份值不得进入报告、公开仓库或网站文件。
+- [ ] 候选 owner 标记只能由可信服务端通过 Auth Admin API 写入受保护的 `app_metadata`；不得使用用户可编辑的 `user_metadata` 或浏览器端 key。Dashboard 是否支持编辑此字段尚未核实，设置操作须先有不输出账号 metadata/凭据的可审查流程。操作顺序和备份门见 [`staging-quota/README.md`](deployment/staging-quota/README.md)。
 - [ ] 确认管理员来自 Auth `app_metadata.role=admin` / 数据库 `raw_app_meta_data.role=admin`。普通账号不得有预扣、确认、退款或管理员写 RPC 权限。
 - [ ] 确认 Staging 迁移基线，不重放已有迁移；客户资料、收藏、跟进及额度历史不得被删除或重置；先完成经验证备份和恢复。私有部署文件须从公开网站上传集和公开仓库排除。
 - [ ] 先通过 Staging 备份与恢复门；再分别取得 Staging 数据库迁移、Edge Function 部署、Secrets 修改、网站发布和专属额度授权的明确批准。
