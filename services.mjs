@@ -295,3 +295,93 @@ export function csvEncode(rows) {
     return '"' + neutral.replaceAll('"', '""') + '"';
   }).join(",")).join("\r\n");
 }
+
+const utf8 = new TextEncoder();
+const zipCrcTable = Uint32Array.from({length:256}, (_, value) => {
+  let crc = value;
+  for (let bit = 0; bit < 8; bit++) crc = (crc & 1) ? (0xedb88320 ^ (crc >>> 1)) : (crc >>> 1);
+  return crc >>> 0;
+});
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) crc = zipCrcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function littleEndianHeader(signature, fields, length) {
+  const bytes = new Uint8Array(length);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, signature, true);
+  let offset = 4;
+  for (const [size, value] of fields) {
+    if (size === 2) view.setUint16(offset, value, true);
+    else view.setUint32(offset, value, true);
+    offset += size;
+  }
+  if (offset !== length) throw new Error("Invalid XLSX ZIP header layout.");
+  return bytes;
+}
+
+function zipStore(files) {
+  const localParts = [];
+  const centralParts = [];
+  let localOffset = 0;
+  for (const [name, content] of files) {
+    const nameBytes = utf8.encode(name);
+    const data = utf8.encode(content);
+    const crc = crc32(data);
+    const localHeader = littleEndianHeader(0x04034b50, [
+      [2,20],[2,0x0800],[2,0],[2,0],[2,0x0021],[4,crc],[4,data.length],[4,data.length],[2,nameBytes.length],[2,0]
+    ],30);
+    localParts.push(localHeader,nameBytes,data);
+    const centralHeader = littleEndianHeader(0x02014b50, [
+      [2,20],[2,20],[2,0x0800],[2,0],[2,0],[2,0x0021],[4,crc],[4,data.length],[4,data.length],
+      [2,nameBytes.length],[2,0],[2,0],[2,0],[2,0],[4,0],[4,localOffset]
+    ],46);
+    centralParts.push(centralHeader,nameBytes);
+    localOffset += localHeader.length + nameBytes.length + data.length;
+  }
+  const centralSize = centralParts.reduce((total, part) => total + part.length, 0);
+  const end = littleEndianHeader(0x06054b50, [
+    [2,0],[2,0],[2,files.length],[2,files.length],[4,centralSize],[4,localOffset],[2,0]
+  ],22);
+  const parts = [...localParts,...centralParts,end];
+  const archive = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+  let offset = 0;
+  for (const part of parts) { archive.set(part,offset); offset += part.length; }
+  return archive;
+}
+
+function xmlCell(value) {
+  return String(value ?? "")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&apos;");
+}
+
+function excelColumn(number) {
+  let result = "";
+  for (let value = number; value > 0; value = Math.floor((value - 1) / 26)) {
+    result = String.fromCharCode(65 + ((value - 1) % 26)) + result;
+  }
+  return result;
+}
+
+// Build a dependency-free XLSX package using inline text cells, so exported
+// values are not interpreted as formulas and do not require shared-string tables.
+export function xlsxEncode(rows) {
+  const sheetRows = rows.map((row, rowIndex) => `<row r="${rowIndex + 1}">${row.map((value, columnIndex) => {
+    const reference = excelColumn(columnIndex + 1) + (rowIndex + 1);
+    return `<c r="${reference}" t="inlineStr"><is><t xml:space="preserve">${xmlCell(value)}</t></is></c>`;
+  }).join("")}</row>`).join("");
+  const files = [
+    ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`],
+    ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="客户线索" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ["xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`],
+    ["xl/worksheets/sheet1.xml", `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData></worksheet>`]
+  ];
+  return zipStore(files);
+}
+
