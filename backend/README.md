@@ -42,6 +42,8 @@
 
 Staging 部署前只核对所需 Secrets 名称/存在状态，不读取或记录值；函数源码来自 `backend/supabase/functions/`。此前的 OPTIONS/HTTP 状态不能证明部署源码、身份验证、Secrets 或真实搜索正常。
 
+添加 `SEARCH_API_KEY` 前，owner 必须在 Tavily Dashboard 确认账户仍是 Researcher Free、未启用 PAYG/自动充值，且此 key 专用于本应用；否则保持搜索 key 未配置并让真实搜索维持关闭。不得为避免额度耗尽而切换至付费供应商，也不得因应用月限额为 1,000 就假设共用的 Tavily key 不会产生费用。
+
 ### Edge Functions 配置依赖（仅变量名）
 
 以下清单按当前函数源码整理，不代表 Staging 已配置这些项，也不包含任何值：
