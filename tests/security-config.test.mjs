@@ -96,6 +96,13 @@ test("browser hardening declares a restrictive CSP and does not persist auth tok
   assert.doesNotMatch(auth,/localStorage/);
 });
 
+test("saved-record ARIA state serializes only a strict boolean", async () => {
+  const app=await read("../app.mjs");
+  assert.match(app,/const isSaved = record => record\?\.saved === true/);
+  assert.match(app,/aria-pressed="' \+ isSaved\(record\) \+ '/);
+  assert.doesNotMatch(app,/aria-pressed="' \+ record\.saved/);
+});
+
 test("search function enforces the Tavily-only zero-cost provider and never fabricates contacts", async () => {
   const fn=await read("../backend/supabase/functions/leads-search/index.ts");
   assert.match(fn,/if \(provider !== "tavily"\)/);
@@ -139,3 +146,4 @@ test("contact discovery reuses the authenticated quota path and searches both ta
   assert.match(app,/联系人证据来源/);
   assert.doesNotMatch(fn,/SEARCH_DAILY_LIMIT/);
 });
+
