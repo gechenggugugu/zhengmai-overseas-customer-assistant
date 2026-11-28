@@ -179,10 +179,15 @@ function renderQuota() {
   const quota = state.quota;
   $("quota-admin-form").hidden = !quota?.is_admin;
   const specialQuotaStatus = $("special-quota-status");
-  specialQuotaStatus.hidden = !quota?.is_admin;
-  if (quota?.is_admin) {
-    adminForm.elements.namedItem("monthlyLimit").value = quota.monthly_limit;
-    specialQuotaStatus.textContent = quota.shelly_user_configured
+  const canSeeSpecialQuota = quota?.is_quota_owner === true ||
+    (quota?.is_quota_owner === undefined && quota?.is_admin && typeof quota?.shelly_user_configured === "boolean");
+  specialQuotaStatus.hidden = !canSeeSpecialQuota;
+  if (quota?.is_admin) adminForm.elements.namedItem("monthlyLimit").value = quota.monthly_limit;
+  if (canSeeSpecialQuota) {
+    const configured = typeof quota.special_quota_configured === "boolean"
+      ? quota.special_quota_configured
+      : quota.shelly_user_configured;
+    specialQuotaStatus.textContent = configured
       ? "专属额度例外已由受控流程配置。"
       : "专属额度例外尚未由受控流程配置。";
   }
