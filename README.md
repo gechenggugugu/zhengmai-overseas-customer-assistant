@@ -6,7 +6,7 @@
 
 ## 本机使用
 
-解压后双击 `start-windows.bat`。浏览器打开 `http://127.0.0.1:4173/`，关闭启动窗口即可停止。根目录版本会加载当前 `public-config.js`：目前它指向 Staging 并启用云登录入口；搜索默认仍是演示样本，只有选择“真实搜索”并完成 Staging 后端验收后才会调用真实搜索。未登录时收藏和跟进保存在当前浏览器，登录后修改会同步到 Staging。若使用 `deliverables` 下生成的空 key 预览包，则云端登录/同步不可用，只能使用演示搜索和本机记录。
+解压后双击 `start-windows.bat`。浏览器打开 `http://127.0.0.1:4173/`，关闭启动窗口即可停止。此公开分支的 `public-config.js` 将 Staging publishable key 留空，云登录入口尚不可用。搜索默认使用演示样本；真实搜索还需完成数据库权限/迁移、Edge Functions 与免费供应商配置，并通过真实 Staging 验收。当前收藏和跟进保存在浏览器本地，不保证跨设备同步。`deliverables` 下的空 key 预览包同样只支持演示搜索和本机记录。
 
 ## 在线发布
 
@@ -16,9 +16,9 @@ Staging 发布使用单独生成的目录，公开文件由 `site-files.json` �
 
 ## 云端登录与跨设备同步
 
-前端已包含邮箱认证和云同步接口。`public-config.js` 当前已配置 Staging URL 和 `supabasePublishableKey`。正式启用还需核实并按审批流程应用迁移、部署 Edge Functions。令牌采用 PKCE + 标签页会话存储。搜索 API 密钥只存 Supabase Edge Function Secrets。访客数据须登录后主动点“导入本机记录”。详细步骤见 [backend/README.md](./backend/README.md)。
+前端代码包含邮箱认证和云同步接口，但此公开分支故意将 `public-config.js` 中的 Staging publishable key 留空；登录和同步尚不可用或未验收。即使本机另有 Staging 配置，也不能证明远端数据库权限和函数已部署。令牌采用 PKCE + 标签页会话存储。访客数据须登录后主动点“导入本机记录”。详细步骤见 [backend/README.md](./backend/README.md)。
 
-`public-config.js` 中已配置 Staging 项目 URL 和 Supabase publishable key。公开配置仍需配合数据库 RLS 使用。文件中没有搜索供应商密钥或 service-role key。线上 Edge Function Secrets 是否齐备、真实搜索是否可用，尚未由本地配置验证。真实搜索不会回退到演示数据。联系人挖掘仅对真实企业按需开放，并复用同一登录保护接口及搜索额度。演示公司的名称、联系方式和 `.example` 链接都是虚构样本。
+本分支 `public-config.js` 不含 Staging publishable key，也不含搜索供应商密钥或 service-role key。搜索 API key 只应配置为 Edge Function Secret；线上 Secrets 状态和真实搜索均未验收。零付费搜索仅接受 Tavily Free 配置，不会切换到收费供应商或演示数据。联系人挖掘复用登录保护接口及搜索额度。演示公司的名称、联系方式和 `.example` 链接都是虚构样本。
 
 ## 验证
 
