@@ -9,6 +9,11 @@
 !/backend/deployment/staging-quota/candidate-migrations/
 /backend/deployment/staging-quota/candidate-migrations/*
 !/backend/deployment/staging-quota/candidate-migrations/20261128190000_special_quota_authorization_registry.sql
+/tests/quota-owner-admin-script.test.mjs
+/tests/staging-deployment-safety-docs.test.mjs
+/tests/staging-owner-admin-mock-selftest.ps1
+/tests/staging-postgres-child-env-selftest.ps1
+/tests/staging-quota-postgres17-selftest.ps1
 backend/supabase/functions/.env
 backend/.env*
 !backend/.env.example
