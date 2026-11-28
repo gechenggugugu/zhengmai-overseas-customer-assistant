@@ -38,7 +38,7 @@ test("identity-neutral quota migration installs after 002 without the private le
     `);
     assert.deepEqual(acl, {old_shelly_callable:false,server_monthly_callable:true,server_special_callable:true});
 
-    await db.query("select public.search_quota_authorize_special_user($1)", [special]);
+    await db.query("select public.search_quota_authorize_special_user($1,$2,$3)", [special,admin,"Owner authorized synthetic fixture"]);
     await db.exec("set role service_role");
     try {
       const {rows:[row]} = await db.query("select public.admin_set_shelly_user_server($1,$2) as result", [admin,special]);
