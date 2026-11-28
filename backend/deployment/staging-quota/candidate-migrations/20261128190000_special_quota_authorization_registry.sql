@@ -19,7 +19,6 @@ $preflight$;
 create table if not exists public.search_quota_authorized_users (
   user_id uuid primary key references auth.users(id) on delete cascade,
   authorized_at timestamptz not null default pg_catalog.clock_timestamp(),
-  authorized_by uuid references auth.users(id) on delete set null,
   revoked_at timestamptz
 );
 alter table public.search_quota_authorized_users enable row level security;
@@ -28,7 +27,6 @@ revoke all on public.search_quota_authorized_users from public, anon, authentica
 create table if not exists public.search_quota_authorization_events (
   event_id bigint generated always as identity primary key,
   user_id uuid not null,
-  actor_user_id uuid references auth.users(id) on delete set null,
   action text not null check (action in ('authorize', 'revoke')),
   reason text not null check (pg_catalog.length(pg_catalog.btrim(reason)) between 12 and 500),
   database_role name not null default session_user,
@@ -231,55 +229,49 @@ end;
 $$;
 
 create or replace function public.search_quota_authorize_special_user(
-  p_user_id uuid, p_actor_user_id uuid, p_reason text
+  p_user_id uuid, p_reason text
 )
 returns jsonb language plpgsql security definer set search_path = '' as $$
 begin
   if p_user_id is null then raise exception 'special_user_id_required' using errcode = '22023'; end if;
-  if p_actor_user_id is null or p_reason is null or pg_catalog.length(pg_catalog.btrim(p_reason)) not between 12 and 500 then
+  if p_reason is null or pg_catalog.length(pg_catalog.btrim(p_reason)) not between 12 and 500 then
     raise exception 'special_authorization_audit_required' using errcode = '22023';
   end if;
   if not exists (select 1 from auth.users as users where users.id = p_user_id) then
     raise exception 'special_auth_user_not_found' using errcode = '22023';
   end if;
-  if not exists (select 1 from auth.users as users where users.id = p_actor_user_id) then
-    raise exception 'special_authorization_actor_not_found' using errcode = '22023';
-  end if;
-  insert into public.search_quota_authorized_users(user_id, authorized_at, authorized_by, revoked_at)
-  values (p_user_id, pg_catalog.clock_timestamp(), p_actor_user_id, null)
+  insert into public.search_quota_authorized_users(user_id, authorized_at, revoked_at)
+  values (p_user_id, pg_catalog.clock_timestamp(), null)
   on conflict (user_id) do update set authorized_at = excluded.authorized_at,
-    authorized_by = excluded.authorized_by, revoked_at = null;
-  insert into public.search_quota_authorization_events(user_id, actor_user_id, action, reason)
-  values (p_user_id, p_actor_user_id, 'authorize', pg_catalog.btrim(p_reason));
+    revoked_at = null;
+  insert into public.search_quota_authorization_events(user_id, action, reason)
+  values (p_user_id, 'authorize', pg_catalog.btrim(p_reason));
   return pg_catalog.jsonb_build_object('authorized', true);
 end;
 $$;
 
 create or replace function public.search_quota_revoke_special_user_authorization(
-  p_user_id uuid, p_actor_user_id uuid, p_reason text
+  p_user_id uuid, p_reason text
 )
 returns jsonb language plpgsql security definer set search_path = '' as $$
 begin
   if p_user_id is null then raise exception 'special_user_id_required' using errcode = '22023'; end if;
-  if p_actor_user_id is null or p_reason is null or pg_catalog.length(pg_catalog.btrim(p_reason)) not between 12 and 500 then
+  if p_reason is null or pg_catalog.length(pg_catalog.btrim(p_reason)) not between 12 and 500 then
     raise exception 'special_authorization_audit_required' using errcode = '22023';
-  end if;
-  if not exists (select 1 from auth.users as users where users.id = p_actor_user_id) then
-    raise exception 'special_authorization_actor_not_found' using errcode = '22023';
   end if;
   update public.search_quota_authorized_users
      set revoked_at = pg_catalog.clock_timestamp()
    where user_id = p_user_id and revoked_at is null;
   if found then
-    insert into public.search_quota_authorization_events(user_id, actor_user_id, action, reason)
-    values (p_user_id, p_actor_user_id, 'revoke', pg_catalog.btrim(p_reason));
+    insert into public.search_quota_authorization_events(user_id, action, reason)
+    values (p_user_id, 'revoke', pg_catalog.btrim(p_reason));
   end if;
   return pg_catalog.jsonb_build_object('authorized', false, 'changed', found);
 end;
 $$;
 
-revoke all on function public.search_quota_authorize_special_user(uuid, uuid, text) from public, anon, authenticated, service_role;
-revoke all on function public.search_quota_revoke_special_user_authorization(uuid, uuid, text) from public, anon, authenticated, service_role;
+revoke all on function public.search_quota_authorize_special_user(uuid, text) from public, anon, authenticated, service_role;
+revoke all on function public.search_quota_revoke_special_user_authorization(uuid, text) from public, anon, authenticated, service_role;
 create or replace function public.admin_set_shelly_user_server(
   p_admin_user_id uuid,
   p_user_id uuid
@@ -316,3 +308,4 @@ grant execute on function public.admin_set_shelly_user_server(uuid, uuid) to ser
 drop function if exists public.consume_search_daily_limit();
 drop function if exists public.consume_search_daily_limit(integer);
 commit;
+
