@@ -47,7 +47,7 @@ test("CSV quotes cells and neutralizes spreadsheet formulas", () => {
 });
 
 test("Excel export is a valid XLSX package and keeps all lead values as safe text", () => {
-  const archive = xlsxEncode([["公司", "备注"], ["A&B <Buyer>", "=HYPERLINK(\"https://unsafe.example\")\u0001"]]);
+  const archive = xlsxEncode([["公司", "备注"], ["A&B <Buyer>", "=HYPERLINK(\"https://unsafe.example\")\u0001\uFFFE\uFFFF"]]);
   const view = new DataView(archive.buffer,archive.byteOffset,archive.byteLength);
   assert.equal(view.getUint32(0,true),0x04034b50);
   const entries = new Map();
@@ -84,6 +84,7 @@ test("Excel export is a valid XLSX package and keeps all lead values as safe tex
   assert.match(sheet, /=HYPERLINK/);
   assert.doesNotMatch(sheet, /<f(?:\s|>)/i);
   assert.doesNotMatch(sheet, /\u0001/);
+  assert.doesNotMatch(sheet, /\uFFFE|\uFFFF/);
   assert.equal((sheet.match(/t="inlineStr"/g)||[]).length,4);
 });
 
