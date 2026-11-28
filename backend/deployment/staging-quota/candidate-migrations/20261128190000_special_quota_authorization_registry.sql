@@ -27,6 +27,7 @@ revoke all on public.search_quota_authorized_users from public, anon, authentica
 create table if not exists public.search_quota_authorization_events (
   event_id bigint generated always as identity primary key,
   user_id uuid not null,
+  actor_user_id uuid references auth.users(id) on delete set null,
   action text not null check (action in ('authorize', 'revoke')),
   reason text not null check (pg_catalog.length(pg_catalog.btrim(reason)) between 12 and 500),
   database_role name not null default session_user,
@@ -42,6 +43,7 @@ returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   current_user_id uuid := auth.uid();
   is_admin boolean := public.search_quota_is_admin(current_user_id);
+  is_quota_owner boolean := false;
   configured_shelly_id uuid;
   is_shelly boolean := false;
   utc_now timestamptz := pg_catalog.transaction_timestamp();
@@ -56,6 +58,8 @@ declare
   remaining integer;
 begin
   if current_user_id is null then raise exception 'authentication_required' using errcode = '28000'; end if;
+  select coalesce(users.raw_app_meta_data ->> 'role' = 'admin' and users.raw_app_meta_data ->> 'quota_authorization_owner' = 'true', false)
+    into is_quota_owner from auth.users as users where users.id = current_user_id;
   select 5, least(settings.monthly_limit, 1000) into daily_cap, monthly_cap
     from public.search_quota_settings as settings where settings.singleton = true;
   if not found then raise exception 'quota_settings_missing' using errcode = '55000'; end if;
@@ -89,8 +93,9 @@ begin
   return pg_catalog.jsonb_build_object(
     'today_used', coalesce(daily_used, 0), 'daily_limit', daily_cap,
     'today_remaining', daily_remaining, 'daily_unlimited', daily_cap is null,
-    'is_admin', is_admin, 'is_shelly_user', is_shelly,
-    'shelly_user_configured', case when is_admin then configured_shelly_id is not null else null end,
+    'is_admin', is_admin, 'is_quota_owner', coalesce(is_quota_owner, false),
+    'is_shelly_user', is_shelly,
+    'special_quota_configured', case when is_quota_owner then configured_shelly_id is not null else null end,
     'month_used', coalesce(monthly_used, 0), 'monthly_limit', monthly_cap,
     'month_remaining', monthly_remaining, 'remaining', remaining,
     'daily_resets_at', ((utc_date + 1)::timestamp) at time zone 'UTC',
@@ -232,7 +237,15 @@ create or replace function public.search_quota_authorize_special_user(
   p_user_id uuid, p_reason text
 )
 returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  actor_user_id uuid := auth.uid();
 begin
+  if actor_user_id is null or not exists (
+    select 1 from auth.users as actor
+     where actor.id = actor_user_id
+       and actor.raw_app_meta_data ->> 'role' = 'admin'
+       and actor.raw_app_meta_data ->> 'quota_authorization_owner' = 'true'
+  ) then raise exception 'quota_owner_required' using errcode = '42501'; end if;
   if p_user_id is null then raise exception 'special_user_id_required' using errcode = '22023'; end if;
   if p_reason is null or pg_catalog.length(pg_catalog.btrim(p_reason)) not between 12 and 500 then
     raise exception 'special_authorization_audit_required' using errcode = '22023';
@@ -244,8 +257,8 @@ begin
   values (p_user_id, pg_catalog.clock_timestamp(), null)
   on conflict (user_id) do update set authorized_at = excluded.authorized_at,
     revoked_at = null;
-  insert into public.search_quota_authorization_events(user_id, action, reason)
-  values (p_user_id, 'authorize', pg_catalog.btrim(p_reason));
+  insert into public.search_quota_authorization_events(user_id, actor_user_id, action, reason)
+  values (p_user_id, actor_user_id, 'authorize', pg_catalog.btrim(p_reason));
   return pg_catalog.jsonb_build_object('authorized', true);
 end;
 $$;
@@ -254,7 +267,15 @@ create or replace function public.search_quota_revoke_special_user_authorization
   p_user_id uuid, p_reason text
 )
 returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  actor_user_id uuid := auth.uid();
 begin
+  if actor_user_id is null or not exists (
+    select 1 from auth.users as actor
+     where actor.id = actor_user_id
+       and actor.raw_app_meta_data ->> 'role' = 'admin'
+       and actor.raw_app_meta_data ->> 'quota_authorization_owner' = 'true'
+  ) then raise exception 'quota_owner_required' using errcode = '42501'; end if;
   if p_user_id is null then raise exception 'special_user_id_required' using errcode = '22023'; end if;
   if p_reason is null or pg_catalog.length(pg_catalog.btrim(p_reason)) not between 12 and 500 then
     raise exception 'special_authorization_audit_required' using errcode = '22023';
@@ -263,8 +284,8 @@ begin
      set revoked_at = pg_catalog.clock_timestamp()
    where user_id = p_user_id and revoked_at is null;
   if found then
-    insert into public.search_quota_authorization_events(user_id, action, reason)
-    values (p_user_id, 'revoke', pg_catalog.btrim(p_reason));
+    insert into public.search_quota_authorization_events(user_id, actor_user_id, action, reason)
+    values (p_user_id, actor_user_id, 'revoke', pg_catalog.btrim(p_reason));
   end if;
   return pg_catalog.jsonb_build_object('authorized', false, 'changed', found);
 end;
@@ -272,6 +293,8 @@ $$;
 
 revoke all on function public.search_quota_authorize_special_user(uuid, text) from public, anon, authenticated, service_role;
 revoke all on function public.search_quota_revoke_special_user_authorization(uuid, text) from public, anon, authenticated, service_role;
+grant execute on function public.search_quota_authorize_special_user(uuid, text) to authenticated;
+grant execute on function public.search_quota_revoke_special_user_authorization(uuid, text) to authenticated;
 create or replace function public.admin_set_shelly_user_server(
   p_admin_user_id uuid,
   p_user_id uuid
