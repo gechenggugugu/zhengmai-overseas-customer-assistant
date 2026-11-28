@@ -25,12 +25,20 @@ create table if not exists public.search_quota_authorized_users (
 alter table public.search_quota_authorized_users enable row level security;
 revoke all on public.search_quota_authorized_users from public, anon, authenticated, service_role;
 
--- Preserve the already-active slot; owner review must verify the current migration ledger and binding before rollout.
-insert into public.search_quota_authorized_users(user_id, authorized_at, authorized_by)
-select special.user_id, special.created_at, special.created_by
-  from public.search_quota_special_users as special
- where special.slot = 'shelly'
-on conflict (user_id) do nothing;
+create table if not exists public.search_quota_authorization_events (
+  event_id bigint generated always as identity primary key,
+  user_id uuid not null,
+  actor_user_id uuid references auth.users(id) on delete set null,
+  action text not null check (action in ('authorize', 'revoke')),
+  reason text not null check (pg_catalog.length(pg_catalog.btrim(reason)) between 12 and 500),
+  database_role name not null default session_user,
+  occurred_at timestamptz not null default pg_catalog.clock_timestamp()
+);
+alter table public.search_quota_authorization_events enable row level security;
+revoke all on public.search_quota_authorization_events from public, anon, authenticated, service_role;
+
+-- Deliberately do not authorize an existing active binding implicitly.
+-- An owner must review Staging state and explicitly authorize the identity after this migration.
 create or replace function public.get_search_quota_status()
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
@@ -222,33 +230,56 @@ begin
 end;
 $$;
 
-create or replace function public.search_quota_authorize_special_user(p_user_id uuid)
+create or replace function public.search_quota_authorize_special_user(
+  p_user_id uuid, p_actor_user_id uuid, p_reason text
+)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 begin
   if p_user_id is null then raise exception 'special_user_id_required' using errcode = '22023'; end if;
+  if p_actor_user_id is null or p_reason is null or pg_catalog.length(pg_catalog.btrim(p_reason)) not between 12 and 500 then
+    raise exception 'special_authorization_audit_required' using errcode = '22023';
+  end if;
   if not exists (select 1 from auth.users as users where users.id = p_user_id) then
     raise exception 'special_auth_user_not_found' using errcode = '22023';
   end if;
-  insert into public.search_quota_authorized_users(user_id, authorized_at)
-  values (p_user_id, pg_catalog.clock_timestamp())
-  on conflict (user_id) do update set authorized_at = excluded.authorized_at, revoked_at = null;
+  if not exists (select 1 from auth.users as users where users.id = p_actor_user_id) then
+    raise exception 'special_authorization_actor_not_found' using errcode = '22023';
+  end if;
+  insert into public.search_quota_authorized_users(user_id, authorized_at, authorized_by, revoked_at)
+  values (p_user_id, pg_catalog.clock_timestamp(), p_actor_user_id, null)
+  on conflict (user_id) do update set authorized_at = excluded.authorized_at,
+    authorized_by = excluded.authorized_by, revoked_at = null;
+  insert into public.search_quota_authorization_events(user_id, actor_user_id, action, reason)
+  values (p_user_id, p_actor_user_id, 'authorize', pg_catalog.btrim(p_reason));
   return pg_catalog.jsonb_build_object('authorized', true);
 end;
 $$;
 
-create or replace function public.search_quota_revoke_special_user_authorization(p_user_id uuid)
+create or replace function public.search_quota_revoke_special_user_authorization(
+  p_user_id uuid, p_actor_user_id uuid, p_reason text
+)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 begin
   if p_user_id is null then raise exception 'special_user_id_required' using errcode = '22023'; end if;
+  if p_actor_user_id is null or p_reason is null or pg_catalog.length(pg_catalog.btrim(p_reason)) not between 12 and 500 then
+    raise exception 'special_authorization_audit_required' using errcode = '22023';
+  end if;
+  if not exists (select 1 from auth.users as users where users.id = p_actor_user_id) then
+    raise exception 'special_authorization_actor_not_found' using errcode = '22023';
+  end if;
   update public.search_quota_authorized_users
      set revoked_at = pg_catalog.clock_timestamp()
    where user_id = p_user_id and revoked_at is null;
+  if found then
+    insert into public.search_quota_authorization_events(user_id, actor_user_id, action, reason)
+    values (p_user_id, p_actor_user_id, 'revoke', pg_catalog.btrim(p_reason));
+  end if;
   return pg_catalog.jsonb_build_object('authorized', false, 'changed', found);
 end;
 $$;
 
-revoke all on function public.search_quota_authorize_special_user(uuid) from public, anon, authenticated, service_role;
-revoke all on function public.search_quota_revoke_special_user_authorization(uuid) from public, anon, authenticated, service_role;
+revoke all on function public.search_quota_authorize_special_user(uuid, uuid, text) from public, anon, authenticated, service_role;
+revoke all on function public.search_quota_revoke_special_user_authorization(uuid, uuid, text) from public, anon, authenticated, service_role;
 create or replace function public.admin_set_shelly_user_server(
   p_admin_user_id uuid,
   p_user_id uuid
