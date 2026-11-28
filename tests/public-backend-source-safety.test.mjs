@@ -21,6 +21,11 @@ test("public backend allowlist excludes identity-bearing migrations and scans ev
   assert.match(ignore,/^!\/backend\/deployment\/staging-quota\/candidate-migrations\/$/m);
   assert.match(ignore,/^\/backend\/deployment\/staging-quota\/candidate-migrations\/\*$/m);
   assert.match(ignore,/^!\/backend\/deployment\/staging-quota\/candidate-migrations\/20261128190000_special_quota_authorization_registry\.sql$/m);
+  assert.match(ignore,/^\/tests\/quota-owner-admin-script\.test\.mjs$/m);
+  assert.match(ignore,/^\/tests\/staging-owner-admin-mock-selftest\.ps1$/m);
+  assert.match(ignore,/^\/tests\/staging-deployment-safety-docs\.test\.mjs$/m);
+  assert.match(ignore,/^\/tests\/staging-postgres-child-env-selftest\.ps1$/m);
+  assert.match(ignore,/^\/tests\/staging-quota-postgres17-selftest\.ps1$/m);
   assert.ok(!manifest.files.some(path => path.startsWith("backend/deployment/staging-quota/") && !path.endsWith("20261128190000_special_quota_authorization_registry.sql")), "public backend source must exclude private Staging operations files");
   assert.match(ignore,/^\/tests\/audit-public-identity-history\.mjs$/m);
   assert.ok(!Object.keys(siteFiles).some(path => /\.sql$|migrations|quota-rollout|\.env/i.test(path)), "website release manifest must not include backend SQL or private rollout material");
