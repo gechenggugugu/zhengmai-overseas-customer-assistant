@@ -81,7 +81,7 @@ Staging 部署前只核对所需 Secrets 名称/存在状态，不读取或记�
 - [ ] 两个 Edge Function 可验证用户会话；前端不能直接执行预扣、确认、退款或管理员写 RPC，浏览器配置和响应中不含 service-role 密钥。
 - [ ] 在低风险测试窗口验证并发不会突破月上限；成功确认只记一次，失败/超时/取消退款仅一次，重复 `request_id` 不重复搜索或重复退款。
 - [ ] 检查原客户资料、收藏、跟进记录仍可读取，RLS 仍将每个账号限制为自己的记录。
-- [ ] 如 Shelly 核验或迁移失败，停止发布，不改 Auth 邮箱、密码或角色来绕过核验；先核对 Auth 记录和数据库迁移状态。
+- [ ] 如专属账号核验或迁移失败，停止发布，不改 Auth 邮箱、密码或角色来绕过核验；先核对 Auth 记录和数据库迁移状态。
 
 ## 回滚预案
 
@@ -116,4 +116,5 @@ HTTP 测试使用本机 Deno 服务器及模拟上游，检查会话、来源链
 这些云服务设置需要所有者登录并操作。本次未创建 Supabase 项目、执行线上迁移、部署函数、启用收费功能或填入任何密钥。
 
 更多安全背景：[Supabase RLS](https://supabase.com/docs/guides/database/postgres/row-level-security)、[API keys](https://supabase.com/docs/guides/getting-started/api-keys)、[Edge Function 部署](https://supabase.com/docs/guides/functions/deploy)。
+
 
