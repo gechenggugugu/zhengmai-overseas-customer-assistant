@@ -6,6 +6,7 @@ import {resolve} from "node:path";
 const guide = readFileSync(resolve(import.meta.dirname, "../implementation.html"), "utf8");
 const readme = readFileSync(resolve(import.meta.dirname, "../README.md"), "utf8");
 const backend = readFileSync(resolve(import.meta.dirname, "../backend/README.md"), "utf8");
+const ciWorkflow = readFileSync(resolve(import.meta.dirname, "../.github/workflows/ci.yml"), "utf8");
 
 test("user guide distinguishes quota policy from pending Staging acceptance", () => {
   assert.match(guide, /普通账号默认每日最多搜索 5 次/);
@@ -64,4 +65,9 @@ test("README warns that the existing public Pages deployment is stale and not St
   assert.match(readme, /旧静态配置指向非 Staging 项目/);
   assert.match(readme, /仍显示“真实搜索”、既有结果及 CSV 导出/);
   assert.match(readme, /不要用该地址登录、搜索或验收/);
+});
+
+test("backend local test instructions match the CI Node version", () => {
+  assert.match(ciWorkflow, /node-version:\s*22/);
+  assert.match(backend, /Node\\.js 22（与 CI 保持一致）或更高版本/);
 });
