@@ -1,5 +1,6 @@
 import {config, statuses, loadMarkets, searchLeads, searchCompanyContacts, uniqueLeads, leadKey, repository, draftEmail, emailDraftSource, xlsxEncode, safeUrl, normalizeRecordForDisplay} from "./services.mjs";
 import {createCloudStore} from "./cloud-storage.mjs";
+import {createAuthSessionCoordinator} from "./auth-session-coordinator.mjs";
 const {markets, failed:marketLoadFailed} = await loadMarkets();
 const $ = id => document.getElementById(id);
 const form = $("search-form");
@@ -14,6 +15,16 @@ let authRequestInFlight = false;
 let contactSearchController;
 const cloud = createCloudStore(config);
 repository.setCloudAdapter(cloud);
+const authCoordinator = createAuthSessionCoordinator({
+  currentUserId:() => currentCloudUserId,
+  isBusy:() => authRequestInFlight,
+  applySession:session => applyCloudSession(session),
+  onError:(_error, session) => {
+    if ((session?.user?.id || null) === currentCloudUserId) {
+      $("cloud-state").textContent = "登录状态已变化，请刷新页面恢复同步。";
+    }
+  }
+});
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sourceName = lead => lead.sourceType === "demo" ? "模拟样本" : "真实搜索";
 const badge = lead => '<span class="badge ' + esc(lead.sourceType) + '">' + sourceName(lead) + '</span>';
@@ -121,8 +132,9 @@ async function applyCloudSession(session) {
   const nextUserId = session?.user?.id || null;
   if (currentCloudUserId !== nextUserId) {
     currentCloudUserId = nextUserId;
-    activeSearch?.abort();
+    cancelActiveSearch();
     contactSearchController?.abort();
+    contactSearchController = undefined;
     if (dialog.open) dialog.close();
     if (state.mode === "live") state.results = [];
     state.providerUsage = null;
@@ -257,6 +269,7 @@ if (cloud.isConfigured()) {
       button.textContent = previousText;
       submitButton.disabled = signupButton.disabled = false;
       authRequestInFlight = false;
+      authCoordinator.flush();
     }
   }
   $("cloud-auth-form").onsubmit = async event => {
@@ -286,6 +299,8 @@ if (cloud.isConfigured()) {
     });
   };
   $("cloud-signout").onclick = async event => {
+    if (authRequestInFlight) return;
+    authRequestInFlight = true;
     const button = event.currentTarget;
     button.disabled = true;
     button.textContent = "正在退出…";
@@ -300,6 +315,8 @@ if (cloud.isConfigured()) {
     } finally {
       button.disabled = false;
       button.textContent = "退出登录";
+      authRequestInFlight = false;
+      authCoordinator.flush();
     }
   };
   $("guest-import").onclick = async () => {
@@ -314,13 +331,23 @@ if (cloud.isConfigured()) {
       if (generation === cloudSessionGeneration) notify("导入失败，请检查账号登录和云端连接后重试。");
     }
   };
+  cloud.onAuthStateChange(session => {
+    authCoordinator.observe(session);
+  });
   const restoreGeneration = cloudSessionGeneration;
   cloud.restoreSession().then(session => {
-    if (restoreGeneration === cloudSessionGeneration) return applyCloudSession(session);
+    if (restoreGeneration !== cloudSessionGeneration) {
+      authCoordinator.finishBootstrap(undefined,{includeRestoredSession:false});
+      return;
+    }
+    return authCoordinator.finishBootstrap(session);
   }).catch(() => {
-    if (restoreGeneration !== cloudSessionGeneration) return;
+    if (restoreGeneration !== cloudSessionGeneration) {
+      authCoordinator.finishBootstrap(undefined,{includeRestoredSession:false});
+      return;
+    }
     $("cloud-state").textContent = "登录状态暂不可恢复，请重新登录";
-    return applyCloudSession(null);
+    return authCoordinator.finishBootstrap(null);
   });
   setInterval(() => {
     if (document.visibilityState === "visible") refreshCloudRecords();

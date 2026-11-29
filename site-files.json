@@ -5,6 +5,7 @@
   "favicon.svg": "image/svg+xml",
   "public-config.js": "text/javascript; charset=utf-8",
   "app.mjs": "text/javascript; charset=utf-8",
+  "auth-session-coordinator.mjs": "text/javascript; charset=utf-8",
   "services.mjs": "text/javascript; charset=utf-8",
   "cloud-storage.mjs": "text/javascript; charset=utf-8",
   "backend/supabase/functions/_shared/markets.json": "application/json; charset=utf-8"
