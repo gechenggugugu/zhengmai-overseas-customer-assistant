@@ -1,13 +1,10 @@
-import {config, statuses, searchLeads, searchCompanyContacts, uniqueLeads, leadKey, repository, draftEmail, xlsxEncode, safeUrl} from "./services.mjs";
+import {config, statuses, loadMarkets, searchLeads, searchCompanyContacts, uniqueLeads, leadKey, repository, draftEmail, emailDraftSource, xlsxEncode, safeUrl, normalizeRecordForDisplay} from "./services.mjs";
 import {createCloudStore} from "./cloud-storage.mjs";
-const markets = await fetch("./backend/supabase/functions/_shared/markets.json", {cache:"force-cache"}).then(response => {
-  if (!response.ok) throw new Error("market_config_unavailable");
-  return response.json().then(items => items.sort((left, right) => left.zh.localeCompare(right.zh, "zh-CN")));
-});
+const {markets, failed:marketLoadFailed} = await loadMarkets();
 const $ = id => document.getElementById(id);
 const form = $("search-form");
 const dialog = $("details");
-const state = {page:"search", mode:"demo", results:[], records:{}, product:"", quota:null, quotaError:"", providerUsage:null, searchStatus:"idle", searchError:""};
+const state = {page:"search", mode:"demo", results:[], records:{}, product:"", quota:null, quotaError:"", providerUsage:null, aiStatus:"", searchStatus:"idle", searchError:""};
 let activeSearch, toastTimer;
 let cloudSessionGeneration = 0;
 let currentCloudUserId = null;
@@ -20,7 +17,7 @@ repository.setCloudAdapter(cloud);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sourceName = lead => lead.sourceType === "demo" ? "模拟样本" : "真实搜索";
 const badge = lead => '<span class="badge ' + esc(lead.sourceType) + '">' + sourceName(lead) + '</span>';
-const recordFor = lead => state.records[leadKey(lead)] || {status:statuses[0], saved:false, note:"", history:[]};
+const recordFor = lead => normalizeRecordForDisplay(state.records[leadKey(lead)] || {status:statuses[0], saved:false, note:"", history:[]});
 const isSaved = record => record?.saved === true;
 const options = selected => statuses.map(status => '<option' + (status === selected ? ' selected' : '') + '>' + status + '</option>').join("");
 const marketLabels = {AE:"阿联酋"};
@@ -47,7 +44,15 @@ function notify(message) {
 }
 try { state.records = repository.list(); } catch { notify("读取本地记录失败。"); }
 $("status-filter").insertAdjacentHTML("beforeend", options(""));
-if (config.searchEndpoint) $("live-option").textContent = "真实搜索";
+$("live-option").disabled = !config.liveSearchEnabled;
+$("live-option").textContent = config.liveSearchEnabled ? "真实搜索（Staging 已验收）" : "真实搜索（待后端验收）";
+if (marketLoadFailed) {
+  $("market-search").disabled = true;
+  $("market-list").disabled = true;
+  for (const button of document.querySelectorAll("[data-market]")) button.disabled = true;
+  $("startup-note").textContent = "国家和地区列表暂不可用，市场筛选已停用；可以继续进行全球搜索或管理本机记录。";
+  $("startup-note").hidden = false;
+}
 populateMarkets();
 $("market-search").oninput = event => {
   $("market-list").value = "";
@@ -70,7 +75,8 @@ function visibleLeads() {
   const query = $("filter").value.trim().toLowerCase();
   const status = $("status-filter").value;
   let leads = state.page === "search" ? state.results : Object.values(state.records)
-    .filter(record => state.page === "saved" ? isSaved(record) : record.history.length)
+    .map(normalizeRecordForDisplay)
+    .filter(record => record.lead && (state.page === "saved" ? isSaved(record) : record.history.length))
     .map(record => record.lead);
   if ($("dedupe").checked) leads = uniqueLeads(leads);
   return leads.filter(lead =>
@@ -120,6 +126,7 @@ async function applyCloudSession(session) {
     if (dialog.open) dialog.close();
     if (state.mode === "live") state.results = [];
     state.providerUsage = null;
+    state.aiStatus = "";
   }
   repository.useUser(nextUserId);
   state.quota = null;
@@ -174,7 +181,7 @@ async function refreshQuota(generation = cloudSessionGeneration) {
 function renderQuota() {
   const panel = $("quota-panel");
   const adminForm = $("quota-admin-form");
-  const visible = repository.isCloudUser() && Boolean(config.searchEndpoint);
+  const visible = repository.isCloudUser() && config.liveSearchEnabled;
   panel.hidden = !visible;
   if (!visible) return;
   const quota = state.quota;
@@ -350,13 +357,24 @@ function render() {
   }
   const mode = state.page === "search" ? state.mode : "records";
   $("mode-note").dataset.mode = mode;
-  $("mode-note").textContent = {
+  const modeMessage = {
     demo:"演示样本 · 公司、联系方式和 .example 链接均为模拟，供体验操作。",
-    live:config.searchEndpoint ? "真实搜索 · 请查看各条线索的公开来源。" : "真实搜索尚未配置，请切换到演示样本。",
+    live:config.liveSearchEnabled
+      ? "真实搜索已启用 · 请核对每条线索的公开来源。"
+      : "真实搜索尚未通过 Staging 后端验收，当前只能使用演示样本；不会发送搜索请求。",
     records:repository.isCloudUser()
       ? "云端账号记录 · 已登录账号的收藏和跟进会与其他已登录设备同步。"
       : "本机记录 · 每条线索均标有来源类型，收藏和跟进仅保存在当前浏览器。"
   }[mode];
+  const aiStatusMessage = state.page === "search" && state.mode === "live" ? ({
+    completed:"AI 匹配分析已完成（仅供参考，请人工核验）。",
+    not_configured:"本次未配置 AI 分析服务；匹配评分为规则初筛。",
+    disabled_by_policy:"AI 配置未通过免费套餐校验，分析已关闭；请确认账户仍为 Workers Free 且使用批准模型。匹配评分为规则初筛。",
+    unavailable:"AI 分析暂不可用；结果保留原始搜索证据，匹配评分为规则初筛。",
+    no_matches:"AI 未返回可匹配分析；匹配评分为规则初筛。",
+    unknown:"缓存结果的 AI 分析状态未知，请以来源证据为准。"
+  }[state.aiStatus] || "") : "";
+  $("mode-note").textContent = [modeMessage, aiStatusMessage].filter(Boolean).join(" ");
   const leads = visibleLeads();
   const removed = state.page === "search" && $("dedupe").checked ? state.results.length - uniqueLeads(state.results).length : 0;
   $("count").textContent = "显示 " + leads.length + " 条线索" + (removed ? " · 已合并 " + removed + " 条重复结果" : "");
@@ -427,16 +445,16 @@ function showDetail(lead) {
       esc(record.localConflict.status || "—") + ' · 本机备注：' + esc(record.localConflict.note || "无备注") + '</p></section>' : "") +
     '</div><label>跟进状态<select id="detail-status">' + options(record.status) + '</select></label>' +
     '<label style="margin-top:10px">跟进备注<textarea id="detail-note" placeholder="记录沟通内容或下一步行动">' + esc(record.note) + '</textarea></label>' +
-    '<div class="actions"><button class="primary" id="save-follow">保存跟进</button><button id="draft">生成首次开发邮件</button></div>' +
-    '<div id="draft-area" hidden><label>英文邮件草稿<textarea rows="10" id="draft-text"></textarea></label><div class="actions"><button id="copy">复制草稿</button></div></div>' +
+    '<div class="actions"><button class="primary" id="save-follow">保存跟进</button><button id="draft">准备英文邮件草稿</button></div>' +
+    '<div id="draft-area" hidden><label>邮件类型<select id="draft-type"><option value="first_contact">首次开发</option><option value="follow_up">二次跟进</option><option value="product_recommendation">产品推荐</option><option value="oem_odm">OEM/ODM 合作</option><option value="quotation_follow_up">报价跟进</option></select></label><p id="draft-source" class="notice" role="status"></p><label>英文邮件草稿<textarea rows="12" id="draft-text"></textarea></label><div class="actions"><button id="generate-draft" type="button">生成所选草稿</button><button id="copy">复制草稿</button></div></div>' +
     '<details><summary>跟进历史（' + record.history.length + '）</summary>' +
     record.history.map(entry => '<p>' + esc(new Date(entry.at).toLocaleString("zh-CN")) + ' · ' + esc(entry.status) + ' · ' + esc(entry.note || "无备注") + '</p>').join("") + '</details>';
   $("save-follow").onclick = () => {
     if (updateRecord(lead, {status:$("detail-status").value,note:$("detail-note").value.trim()})) {
       notify("跟进记录已保存");
-      const draft = $("draft-area").hidden ? null : $("draft-text").value;
+      const draft = $("draft-area").hidden ? null : {text:$("draft-text").value, type:$("draft-type").value};
       showDetail(lead);
-      if (draft !== null) { $("draft-text").value = draft; $("draft-area").hidden = false; }
+      if (draft !== null) { $("draft-type").value = draft.type; $("draft-text").value = draft.text; $("draft-area").hidden = false; $("draft-source").textContent = emailDraftSource(lead, draft.type); }
     }
   };
   $("find-contacts").onclick = async () => {
@@ -476,9 +494,16 @@ function showDetail(lead) {
     showDetail(lead);
   });
   $("draft").onclick = () => {
-    $("draft-text").value = draftEmail(lead, state.page === "search" ? state.product : "");
     $("draft-area").hidden = false;
+    $("draft-type").value = "first_contact";
+    $("draft-text").value = draftEmail(lead, state.page === "search" ? state.product : "", "first_contact");
+    $("draft-source").textContent = emailDraftSource(lead, "first_contact");
     $("draft-text").focus();
+  };
+  $("generate-draft").onclick = () => {
+    const type = $("draft-type").value;
+    $("draft-text").value = draftEmail(lead, state.page === "search" ? state.product : "", type);
+    $("draft-source").textContent = emailDraftSource(lead, type);
   };
   $("copy").onclick = async () => {
     try { await navigator.clipboard.writeText($("draft-text").value); notify("已复制邮件草稿"); }
@@ -516,12 +541,16 @@ function cancelActiveSearch() {
 form.elements.namedItem("mode").onchange = () => {
   cancelActiveSearch();
   state.results = [];
+  state.providerUsage = null;
+  state.aiStatus = "";
   state.mode = form.elements.namedItem("mode").value;
   render();
 };
 form.onreset = () => {
   cancelActiveSearch();
   state.results = [];
+  state.providerUsage = null;
+  state.aiStatus = "";
   state.mode = "demo";
   state.searchStatus = "idle";
   state.searchError = "";
@@ -534,6 +563,13 @@ form.onsubmit = async event => {
   if (searchInFlight) return;
   const query = Object.fromEntries([...new FormData(form)].map(([key,value]) => [key, value.trim()]));
   if (!query.product) { notify("请输入产品名称。"); form.elements.namedItem("product").focus(); return; }
+  if (query.mode === "live" && !config.liveSearchEnabled) {
+    state.mode = "live";
+    state.searchStatus = "error";
+    state.searchError = "真实搜索尚未通过 Staging 后端验收，当前不能发起请求。";
+    render();
+    return;
+  }
   const request = new AbortController();
   const requestGeneration = ++searchGeneration;
   activeSearch = request;
@@ -542,6 +578,7 @@ form.onsubmit = async event => {
   state.searchStatus = "loading";
   state.searchError = "";
   state.providerUsage = null;
+  state.aiStatus = "";
   state.product = query.product;
   state.results = [];
   $("filter").value = $("status-filter").value = "";
@@ -552,6 +589,7 @@ form.onsubmit = async event => {
     state.results = leads;
     state.searchStatus = "success";
     state.providerUsage = leads.providerUsage;
+    state.aiStatus = leads.aiStatus || "unknown";
     render();
     if (state.page === "search" && event.submitter) notify("搜索完成，找到 " + visibleLeads().length + " 条线索");
   } catch (error) {
@@ -592,6 +630,5 @@ $("export").onclick = () => {
 };
 fillExample();
 $("search-button").disabled = false;
-$("startup-note").hidden = true;
+if (!marketLoadFailed) $("startup-note").hidden = true;
 form.requestSubmit();
-

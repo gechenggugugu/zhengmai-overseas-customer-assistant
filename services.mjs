@@ -8,10 +8,41 @@ export const config = Object.freeze({
   supabaseUrl,
   supabaseAnonKey: typeof publicSettings.supabasePublishableKey === "string" ? publicSettings.supabasePublishableKey :
     (typeof publicSettings.supabaseAnonKey === "string" ? publicSettings.supabaseAnonKey : ""),
+  liveSearchEnabled: publicSettings.liveSearchEnabled === true,
   storageKey: "zhengmai.crm.v1",
   maxResults: 100
 });
 export const statuses = ["待联系", "已联系", "已回复", "报价中", "成交", "暂缓"];
+export async function loadMarkets(fetcher = globalThis.fetch) {
+  try {
+    const response = await fetcher("./backend/supabase/functions/_shared/markets.json", {cache:"force-cache"});
+    if (!response.ok) throw new Error("market_config_unavailable");
+    const items = await response.json();
+    if (!Array.isArray(items) || items.length === 0 || items.some(item => !item || typeof item !== "object" ||
+      !/^[A-Z]{2}$/.test(item.code) || typeof item.zh !== "string" || !item.zh.trim() ||
+      typeof item.en !== "string" || !item.en.trim() ||
+      (item.aliases !== undefined && (!Array.isArray(item.aliases) || item.aliases.some(alias => typeof alias !== "string"))) ||
+      (item.tavily !== undefined && typeof item.tavily !== "boolean")) ||
+      new Set(items.map(item => item?.code)).size !== items.length) {
+      throw new Error("market_config_invalid");
+    }
+    return {markets:items.sort((left, right) => left.zh.localeCompare(right.zh, "zh-CN")), failed:false};
+  } catch {
+    return {markets:[], failed:true};
+  }
+}
+export function normalizeRecordForDisplay(value) {
+  const record = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  return {
+    ...record,
+    lead:record.lead && typeof record.lead === "object" && !Array.isArray(record.lead) ? record.lead : null,
+    status:statuses.includes(record.status) ? record.status : statuses[0],
+    saved:record.saved === true,
+    note:typeof record.note === "string" ? record.note : "",
+    history:Array.isArray(record.history) ? record.history.filter(entry => entry && typeof entry === "object" && !Array.isArray(entry)) : [],
+    contacts:Array.isArray(record.contacts) ? record.contacts.filter(contact => contact && typeof contact === "object" && !Array.isArray(contact)) : []
+  };
+}
 const samples = [
   ["Atlas Bakery Supply", "atlas", "马来西亚", "设备经销商", "商用烤箱、醒发箱", "主营烤箱与发酵设备，适合介绍正麦整套烘焙设备。", "commercial ovens and proofers", 4],
   ["Meranti Foodservice Trading", "meranti", "马来西亚", "设备进口商", "商用烤箱、和面机", "设备进口渠道，适合沟通正麦品牌代理及 OEM 合作。", "commercial ovens and dough mixers", 12],
@@ -161,7 +192,8 @@ async function postLiveSearch(body, signal, action) {
 
 export async function searchLeads(query, signal) {
   if (query.mode === "live") {
-    if (!config.searchEndpoint) throw new Error("真实搜索尚未配置。请选择演示样本，或查看使用说明。");
+    if (!config.liveSearchEnabled) throw new Error("真实搜索尚未通过 Staging 后端验收，当前不能发起请求。请选择演示样本，或查看使用说明。");
+    if (!config.searchEndpoint) throw new Error("真实搜索地址尚未配置。请选择演示样本，或查看使用说明。");
     const payload = await postLiveSearch({...query,limit:config.maxResults},signal,"搜索");
     if (!Array.isArray(payload?.leads)) throw new Error("真实搜索返回格式不符合接口约定。");
     const leads = payload.leads.slice(0, config.maxResults).map(lead => ({
@@ -177,6 +209,9 @@ export async function searchLeads(query, signal) {
       date: String(lead.date ?? ""), emailFocus: "", sourceType: "live"
     })).filter(lead => lead.name && lead.source);
     Object.defineProperty(leads, "providerUsage", {value:payload.usage || null, enumerable:false});
+    const aiStatus = ["completed", "not_configured", "disabled_by_policy", "unavailable", "no_matches", "no_results"].includes(payload?.ai?.matchAnalysis)
+      ? payload.ai.matchAnalysis : "unknown";
+    Object.defineProperty(leads, "aiStatus", {value:aiStatus, enumerable:false});
     return leads;
   }
   const product = aliases[normalized(query.product)] || query.product;
@@ -202,7 +237,8 @@ export async function searchLeads(query, signal) {
 }
 export async function searchCompanyContacts(lead, signal) {
   if (lead.sourceType !== "live") throw new Error("演示样本不支持真实联系人挖掘。");
-  if (!config.searchEndpoint) throw new Error("真实搜索尚未配置。");
+  if (!config.liveSearchEnabled) throw new Error("真实搜索尚未通过 Staging 后端验收，当前不能发起请求。");
+  if (!config.searchEndpoint) throw new Error("真实搜索地址尚未配置。");
   const payload = await postLiveSearch({
     action:"contacts", company:{name:lead.name,website:lead.website,market:lead.market}
   },signal,"搜索联系人");
@@ -274,19 +310,36 @@ export const repository = {
     return records;
   }
 };
-export function draftEmail(lead, product) {
-  if (lead.emailDraft) return lead.emailDraft;
-  const focus = lead.emailFocus || "commercial bakery equipment";
-  return (lead.sourceType === "demo" ? "【演示草稿 · 虚构客户】\n" : "") +
-    "Subject: Zhengmai bakery equipment for " + lead.name + "\n\n" +
-    "Hello " + lead.name + " team,\n\n" +
-    "I'm Shelly from Zhengmai, a manufacturer of commercial bakery equipment. " +
-    "I'm reaching out to see whether you are currently sourcing " + focus + ".\n\n" +
-    "We supply equipment under the Zhengmai brand and can discuss OEM options for suitable models. " +
-    "May I send you our catalog and a short list of models for your market? " +
-    "If you share your preferred equipment categories and specifications, I can suggest suitable options.\n\n" +
-    "Best regards,\nShelly\nZhengmai" +
-    (product ? "\n\n【内部备注，发送前删除】本次搜索产品：" + product : "");
+const emailTypes = new Set(["first_contact", "follow_up", "product_recommendation", "oem_odm", "quotation_follow_up"]);
+export function emailDraftSource(lead, type = "first_contact") {
+  if (lead?.sourceType === "demo") return "演示草稿 · 虚构客户；请勿发送。";
+  if (type === "first_contact" && typeof lead?.emailDraft === "string" && lead.emailDraft.trim()) {
+    return "服务端 AI 辅助首封草稿；请人工核对事实、称呼和产品信息。";
+  }
+  return "本地规则模板；未调用 AI 服务。请补全方括号内容并核实后再发送。";
+}
+export function draftEmail(lead, product, type = "first_contact") {
+  const safeType = emailTypes.has(type) ? type : "first_contact";
+  const company = String(lead?.name || "your team").trim().slice(0, 240);
+  const focus = String(lead?.emailFocus || product || "commercial bakery equipment").trim().slice(0, 180);
+  const subjectCompany = company.replace(/[\r\n]+/g, " ");
+  let draft;
+  if (safeType === "first_contact" && lead?.sourceType !== "demo" && typeof lead?.emailDraft === "string" && lead.emailDraft.trim()) {
+    draft = lead.emailDraft.trim().slice(0, 5000);
+  } else if (safeType === "follow_up") {
+    draft = `Subject: Following up on ${focus}\n\nHello ${subjectCompany} team,\n\nI wanted to follow up on my earlier note about ${focus}. If this is relevant to your current plans, would you let me know who would be the right person to speak with?\n\nIf the timing is not right, a brief reply is appreciated and I will follow your preferred timing.\n\nBest regards,\nShelly\nZhengmai`;
+  } else if (safeType === "product_recommendation") {
+    draft = `Subject: Equipment options for your requirements\n\nHello ${subjectCompany} team,\n\nBased on the product category you are exploring, I can prepare a short list of Zhengmai equipment options for your review. To make the suggestions relevant, could you share the equipment type, capacity, and any key specifications you need?\n\nSuggested item: [product/model]\nKey specifications: [confirm before sending]\n\nBest regards,\nShelly\nZhengmai`;
+  } else if (safeType === "oem_odm") {
+    draft = `Subject: OEM/ODM cooperation discussion\n\nHello ${subjectCompany} team,\n\nI'm reaching out to explore whether an OEM/ODM discussion could be relevant to your business. Zhengmai manufactures commercial bakery equipment and can review suitable cooperation requests based on the product scope and technical requirements.\n\nIf you are open to a discussion, please share the product category and requirements you have in mind.\n\nBest regards,\nShelly\nZhengmai`;
+  } else if (safeType === "quotation_follow_up") {
+    draft = `Subject: Follow-up on quotation for [product/model]\n\nHello ${subjectCompany} team,\n\nI am following up on the quotation we discussed for [product/model]. Please let me know if you would like any details clarified or an updated quotation.\n\nQuoted price: [insert confirmed amount and currency]\nQuotation validity: [insert confirmed date]\n\nBest regards,\nShelly\nZhengmai`;
+  } else {
+    draft = `Subject: Zhengmai bakery equipment for ${subjectCompany}\n\nHello ${subjectCompany} team,\n\nI'm Shelly from Zhengmai, a manufacturer of commercial bakery equipment. I'm reaching out to see whether you are currently sourcing ${focus}.\n\nWe supply equipment under the Zhengmai brand and can discuss OEM options for suitable models. May I send you our catalog and a short list of models for your market? If you share your preferred equipment categories and specifications, I can suggest suitable options.\n\nBest regards,\nShelly\nZhengmai`;
+  }
+  const demoNote = lead?.sourceType === "demo" ? "【演示草稿 · 虚构客户 · 请勿发送】\n" : "";
+  const productNote = product ? "\n\n【内部备注，发送前删除】本次搜索产品：" + String(product).slice(0, 180) : "";
+  return demoNote + draft + productNote;
 }
 export function csvEncode(rows) {
   return "\uFEFF" + rows.map(row => row.map(value => {
@@ -384,4 +437,3 @@ export function xlsxEncode(rows) {
   ];
   return zipStore(files);
 }
-

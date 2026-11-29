@@ -25,7 +25,9 @@ test("identity registry migration is identity-free, private and server gated", a
   assert.match(sql, /perform 1 from public\.search_quota_authorized_users as authorized[\s\S]*for share;[\s\S]*if not found then[\s\S]*special_user_not_authorized/);
   assert.match(sql, /create or replace function public\.search_quota_authorize_special_user\([\s\S]*?p_reason text[\s\S]*?security definer set search_path = '' as \$\$/);
   assert.match(sql, /create or replace function public\.search_quota_revoke_special_user_authorization\([\s\S]*?p_reason text[\s\S]*?security definer set search_path = '' as \$\$/);
-  assert.equal((sql.match(/raw_app_meta_data ->> 'quota_authorization_owner' = 'true'/g) || []).length, 5);
+  assert.equal((sql.match(/raw_app_meta_data ->> 'quota_authorization_owner' = 'true'/g) || []).length, 4);
+  assert.match(sql, /create or replace function public\.admin_set_search_quota_limits_server\([\s\S]*?actor\.raw_app_meta_data ->> 'role' = 'admin'[\s\S]*?raise exception 'admin_required'/);
+  assert.doesNotMatch(sql.slice(sql.indexOf("create or replace function public.admin_set_search_quota_limits_server"), sql.indexOf("create or replace function public.search_quota_authorize_special_user")), /quota_authorization_owner/);
   assert.match(sql, /create or replace function public\.admin_set_shelly_user_server\([\s\S]*?actor\.raw_app_meta_data ->> 'quota_authorization_owner' = 'true'[\s\S]*?quota_owner_required/);
   assert.match(sql, /create or replace function public\.admin_set_search_quota_limits_server\([\s\S]*?security definer set search_path = '' as \$\$/);
   for (const name of ["search_quota_authorize_special_user", "search_quota_revoke_special_user_authorization"]) {
@@ -42,4 +44,3 @@ test("identity registry migration is identity-free, private and server gated", a
   assert.doesNotMatch(sql, /\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/i);
   assert.doesNotMatch(sql, /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
 });
-

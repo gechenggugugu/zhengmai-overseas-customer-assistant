@@ -6,21 +6,25 @@
 
 ## 本机使用
 
-解压后双击 `start-windows.bat`。浏览器打开 `http://127.0.0.1:4173/`，关闭启动窗口即可停止。此公开分支的 `public-config.js` 将 Staging publishable key 留空，云登录入口尚不可用。搜索默认使用演示样本；真实搜索还需完成数据库权限/迁移、Edge Functions 与免费供应商配置，并通过真实 Staging 验收。当前收藏和跟进保存在浏览器本地，不保证跨设备同步。`deliverables` 下的空 key 预览包同样只支持演示搜索和本机记录。
+解压后双击 `start-windows.bat`。默认浏览器打开 `http://127.0.0.1:4173/`，关闭启动窗口即可停止。如果 4173 端口已被占用，可先在 PowerShell 设置 `$env:ZHENGMAI_PORT="4178"`，再运行 `start-windows.ps1`；服务仍只绑定本机回环地址。根目录版本会加载当前 `public-config.js`：它指向 Staging 并提供云登录入口；搜索默认仍是演示样本。Staging 数据库迁移、Edge Functions 部署和真实登录/同步/搜索验收尚未完成，因此登录入口显示不代表云端服务已可用。在这些检查通过前，请按本机演示模式使用，收藏和跟进以当前浏览器本地记录为准；不要依赖跨设备同步。若使用 `deliverables` 下生成的空 key 预览包，云端登录/同步不可用，只能使用演示搜索和本机记录。
 
 ## 在线发布
 
 Staging 发布使用单独生成的目录，公开文件由 `site-files.json` 列出。预览目录的 Staging 公开 key 留空。获批后为目标站点配置 Staging 公开 key，并将站点来源加入 Auth 回跳和函数允许列表。打包方式见 [Staging 发布准备](./backend/deployment/staging-site/README.md)，日常操作见 [使用说明](./implementation.html)。
 
-**当前公开站点状态（2026-11-28 核查）：** `https://gechenggugugu.github.io/zhengmai-overseas-customer-assistant/` 返回 HTTP 200，但部署文件与当前源码不一致；其静态公开配置指向非 Staging 项目。不要用该地址进行 Staging 登录、搜索或其他验收。核查只读取了 GitHub 静态文件，没有请求 Supabase API。GitHub 仓库默认分支是 `main`，仓库 README 声称 Pages 从 `main` 根目录发布；只读比对发现 `main` 上的页面、应用、同步、样式、使用说明与市场数据文件都与当前本地源码不同。直接修改该公开分支可能触发线上发布。更换线上配置或发布更新属于正式网站发布，须先完成后端验收、核对 Pages 来源并取得明确批准。
+**当前公开站点状态（2026-11-28 核查）：** `https://gechenggugugu.github.io/zhengmai-overseas-customer-assistant/` 返回 HTTP 200，但部署文件与当前源码不一致；其静态公开配置指向非 Staging 项目。不要用该地址进行 Staging 登录、搜索或其他验收。核查只读取了 GitHub 静态文件，没有请求 Supabase API。GitHub 仓库默认分支是 `main`，仓库 README 声称 Pages 从 `main` 根目录发布；只读比对发现 `main` 上的页面、应用、同步、样式、使用说明与市场数据文件都与当前本地源码不同。直接修改该公开分支可能触发线上发布。网站发布已在本项目持续预授权内，但只能在后端验收、核对 Pages 来源和 Staging 配置正确后进行。
 
 ## 云端登录与跨设备同步
 
-前端代码包含邮箱认证和云同步接口，但此公开分支故意将 `public-config.js` 中的 Staging publishable key 留空；登录和同步尚不可用或未验收。即使本机另有 Staging 配置，也不能证明远端数据库权限和函数已部署。令牌采用 PKCE + 标签页会话存储。访客数据须登录后主动点“导入本机记录”。详细步骤见 [backend/README.md](./backend/README.md)。
+前端源码包含邮箱认证和云同步接口，`public-config.js` 配置了 Staging URL 与公开 publishable key；这只代表客户端接入已准备，不代表远端表结构、权限、函数或账号流程已验收。正式启用仍需完成 Staging 迁移、函数部署及登录、同步、真实搜索验证；这些操作已持续预授权，但必须先满足真实备份/恢复和逐项验收门槛。验收前不要依赖跨设备同步。令牌采用 PKCE + 标签页会话存储。搜索 API 密钥只存 Supabase Edge Function Secrets。访客数据须登录后主动点“导入本机记录”。详细步骤见 [backend/README.md](./backend/README.md)。
 
-本分支 `public-config.js` 不含 Staging publishable key，也不含搜索供应商密钥或 service-role key。搜索 API key 只应配置为 Edge Function Secret；线上 Secrets 状态和真实搜索均未验收。零付费搜索仅接受 Tavily Free 配置，不会切换到收费供应商或演示数据。联系人挖掘复用登录保护接口及搜索额度。演示公司的名称、联系方式和 `.example` 链接都是虚构样本。
+`public-config.js` 中已配置 Staging 项目 URL 和 Supabase publishable key。公开配置仍需配合数据库 RLS 使用。真实搜索开关 `liveSearchEnabled` 当前为关闭状态；只有 Staging 数据库、Edge Functions、服务端配置和真实来源验收完成后才可开启。仅有项目 URL 不代表搜索服务已部署，关闭时界面会阻止真实搜索与联系人请求，不会发起网络调用。真实搜索失败不会回退到演示数据。联系人挖掘仅对真实企业按需开放，并复用同一登录保护接口及搜索额度。演示公司的名称、联系方式和 `.example` 链接都是虚构样本。
+
+**免费套餐可用性限制：**Supabase Free 项目在低活跃时可能于 7 天后暂停；若云端登录或同步不可用，项目所有者需先在 Supabase Dashboard 手动恢复项目。Free 不含自动备份，必须自行定期创建并验证逻辑备份。本项目接受免费套餐的暂停与手动恢复限制，不通过升级套餐解决；恢复后仍应确认 Auth、数据库和函数健康状态。详见 [Supabase Free 套餐说明](https://supabase.com/docs/guides/deployment/going-into-prod#free-plan).
 
 ## 验证
 
 安装 Node.js 后运行 `node --test tests/*.test.mjs`。应用与 Windows 启动不依赖 Node.js；Node 仅运行开发测试。
+
+
 

@@ -96,6 +96,17 @@ test("browser hardening declares a restrictive CSP and does not persist auth tok
   assert.doesNotMatch(auth,/localStorage/);
 });
 
+test("Staging URL does not imply live-search readiness; public gate stays off until acceptance", async () => {
+  const [config, app, service] = await Promise.all([
+    read("../public-config.js"), read("../app.mjs"), read("../services.mjs")
+  ]);
+  assert.match(config,/liveSearchEnabled:\s*false/);
+  assert.match(app,/\$\("live-option"\)\.disabled = !config\.liveSearchEnabled/);
+  assert.match(app,/query\.mode === "live" && !config\.liveSearchEnabled/);
+  assert.match(service,/liveSearchEnabled: publicSettings\.liveSearchEnabled === true/);
+  assert.match(service,/if \(!config\.liveSearchEnabled\) throw new Error\("真实搜索尚未通过 Staging 后端验收/);
+});
+
 test("saved-record ARIA state serializes only a strict boolean", async () => {
   const app=await read("../app.mjs");
   assert.match(app,/const isSaved = record => record\?\.saved === true/);
@@ -105,7 +116,12 @@ test("saved-record ARIA state serializes only a strict boolean", async () => {
 
 test("search function enforces the Tavily-only zero-cost provider and never fabricates contacts", async () => {
   const fn=await read("../backend/supabase/functions/leads-search/index.ts");
+  const env=await read("../backend/supabase/functions/.env.example");
+  const reviewEnv=await read("../review/source/backend/supabase/functions/.env.example");
   assert.match(fn,/if \(provider !== "tavily"\)/);
+  assert.match(fn,/fetch\("https:\/\/api\.tavily\.com\/search"/);
+  assert.doesNotMatch(env,/^SEARCH_API_URL=/m);
+  assert.doesNotMatch(reviewEnv,/^SEARCH_API_URL=/m);
   assert.doesNotMatch(fn,/api\.search\.brave\.com|X-Subscription-Token/);
   // One Tavily basic request per action avoids silently multiplying provider
   // calls; actual Credits remain the value reported by the provider response.
@@ -114,6 +130,19 @@ test("search function enforces the Tavily-only zero-cost provider and never fabr
   assert.match(fn,/contact:emails\[0\] \|\| ""/);
   assert.match(fn,/source:url/);
   assert.match(fn,/matchScore:score/);
+});
+
+test("historical review packages are marked stale and legacy search fails closed", async () => {
+  const legacyFn=await read("../review/source/backend/supabase/functions/leads-search/index.ts");
+  const sourceReadme=await read("../review/source/README.md");
+  const backendReadme=await read("../review/source/backend/README.md");
+  const portableReadme=await read("../review/portable/README.md");
+  const guard=legacyFn.indexOf('legacy_review_snapshot_not_deployable');
+  assert.ok(guard >= 0);
+  assert.ok(guard < legacyFn.indexOf('fetch('), "legacy handler must stop before any upstream request");
+  assert.match(sourceReadme,/历史审查快照：禁止部署或发布/);
+  assert.match(backendReadme,/历史审查快照：禁止部署或发布/);
+  assert.match(portableReadme,/不是当前发布包/);
 });
 
 test("search provider guidance uses a no-charge Tavily plan and does not recommend PAYG", async () => {
@@ -146,4 +175,3 @@ test("contact discovery reuses the authenticated quota path and searches both ta
   assert.match(app,/联系人证据来源/);
   assert.doesNotMatch(fn,/SEARCH_DAILY_LIMIT/);
 });
-

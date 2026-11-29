@@ -56,8 +56,8 @@ test("identity-neutral quota migration installs after 002 without the private le
       await assert.rejects(db.query("select public.admin_set_shelly_user_server($1,$2)", [admin,special]), {code:"42501"});
       const {rows:[row]} = await db.query("select public.admin_set_shelly_user_server($1,$2) as result", [owner,special]);
       assert.deepEqual(row.result, {configured:true});
-      await assert.rejects(db.query("select public.admin_set_search_quota_limits_server($1,$2)", [admin,900]), {code:"42501"});
-      await db.query("select public.admin_set_search_quota_limits_server($1,$2)", [owner,900]);
+      await assert.rejects(db.query("select public.admin_set_search_quota_limits_server($1,$2)", [user,900]), {code:"42501"});
+      await db.query("select public.admin_set_search_quota_limits_server($1,$2)", [admin,900]);
     } finally { await db.exec("reset role"); }
 
     await db.exec("set role authenticated");
@@ -69,4 +69,3 @@ test("identity-neutral quota migration installs after 002 without the private le
     } finally { await db.exec("reset role"); }
   } finally { await db.close(); }
 });
-

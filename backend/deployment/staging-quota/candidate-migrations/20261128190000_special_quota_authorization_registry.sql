@@ -289,9 +289,8 @@ begin
     select 1 from auth.users as actor
      where actor.id = p_admin_user_id
        and actor.raw_app_meta_data ->> 'role' = 'admin'
-       and actor.raw_app_meta_data ->> 'quota_authorization_owner' = 'true'
   ) then
-    raise exception 'quota_owner_required' using errcode = '42501';
+    raise exception 'admin_required' using errcode = '42501';
   end if;
   if p_monthly_limit is null or p_monthly_limit not between 1 and 1000 then
     raise exception 'monthly_quota_out_of_range' using errcode = '22023';
@@ -407,4 +406,3 @@ grant execute on function public.admin_set_shelly_user_server(uuid, uuid) to ser
 drop function if exists public.consume_search_daily_limit();
 drop function if exists public.consume_search_daily_limit(integer);
 commit;
-

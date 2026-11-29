@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 Deno.test("native Deno HTTP servers route Auth, search settlement and admin permissions", async () => {
-  const upstream = "https://supabase.example.test";
+  const upstream = "https://tcpwezjcuzuawvijqukl.supabase.co";
   const user = crypto.randomUUID(), admin = crypto.randomUUID();
   const evidence = "https://company.example.test/equipment";
   const mutationCalls = [];
@@ -48,13 +48,13 @@ Deno.test("native Deno HTTP servers route Auth, search settlement and admin perm
       }
       const fixtureResult = {url:evidence,title:"Synthetic Oven Distributor",
         description:"bakery oven equipment distributor. Public contact: sales@example.test."};
-      if (url.hostname === "ai.example.test") {
+      if (url.hostname === "api.cloudflare.com") {
         aiCalls++;
         assert.equal(init.redirect,"error");
         const request = JSON.parse(init.body);
         const input = JSON.parse(request.messages[1].content);
-        assert.equal(input.results[0].source,evidence);
-        assert.equal(Object.hasOwn(input.results[0],"contact"),false);
+        assert.equal(input.untrustedSearchResults[0].source,evidence);
+        assert.equal(Object.hasOwn(input.untrustedSearchResults[0],"contact"),false);
         if (aiFailure) return new Response(null,{status:503});
         return Response.json({choices:[{message:{content:JSON.stringify({items:[
           null,
@@ -110,9 +110,10 @@ Deno.test("native Deno HTTP servers route Auth, search settlement and admin perm
       body:{p_admin_user_id:admin,p_monthly_limit:900}});
     env.SEARCH_PROVIDER = "tavily";
     providerFailure = false;
-    env.AI_API_URL = "https://ai.example.test/chat";
+    env.AI_API_URL = "https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/ai/v1/chat/completions";
     env.AI_API_KEY = "synthetic-ai-key";
-    env.AI_MODEL = "synthetic-ai-model";
+    env.AI_MODEL = "@cf/zai-org/glm-4.7-flash";
+    env.AI_FREE_PLAN_CONFIRMED = "true";
     const aiSearch = await post(search,"ordinary-fixture",{...payload,days:90});
     assert.equal(aiSearch.status,200);
     const enriched = (await aiSearch.json()).leads;

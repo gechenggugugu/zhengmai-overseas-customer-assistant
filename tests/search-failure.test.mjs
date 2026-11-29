@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-globalThis.ZHENGMAI_CONFIG = {searchEndpoint:"https://search.example.test"};
+globalThis.ZHENGMAI_CONFIG = {searchEndpoint:"https://search.example.test",liveSearchEnabled:true};
 const {searchLeads,searchCompanyContacts} = await import("../services.mjs");
 delete globalThis.ZHENGMAI_CONFIG;
 const query = {mode:"live",product:"fixture"};

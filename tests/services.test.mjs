@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {draftEmail, leadKey, repository, safeUrl, searchLeads, uniqueLeads, csvEncode, xlsxEncode} from "../services.mjs";
+import {draftEmail, emailDraftSource, leadKey, repository, safeUrl, searchLeads, uniqueLeads, csvEncode, xlsxEncode, normalizeRecordForDisplay, loadMarkets} from "../services.mjs";
 
 const query = {product:"商用烤箱", market:"马来西亚", type:"设备经销商", keyword:"bakery equipment", days:"30", mode:"demo"};
 
@@ -29,7 +29,54 @@ test("live results from different target markets deduplicate www and bare hostna
 });
 
 test("live search fails clearly until a backend URL is configured", async () => {
-  await assert.rejects(searchLeads({...query, mode:"live"}), /真实搜索尚未配置/);
+  await assert.rejects(searchLeads({...query, mode:"live"}), /尚未通过 Staging 后端验收/);
+});
+
+test("a Staging URL alone cannot enable real search or trigger an HTTP request", async () => {
+  const oldConfig = globalThis.ZHENGMAI_CONFIG;
+  const oldFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.ZHENGMAI_CONFIG = {supabaseUrl:"https://tcpwezjcuzuawvijqukl.supabase.co",supabasePublishableKey:"public-test-key"};
+  globalThis.fetch = async () => { calls++; throw new Error("unexpected network request"); };
+  try {
+    const module = await import(`../services.mjs?search-readiness-test=${Date.now()}`);
+    await assert.rejects(module.searchLeads({...query,mode:"live"}), /尚未通过 Staging 后端验收/);
+    await assert.rejects(module.searchCompanyContacts({sourceType:"live",name:"Fixture"}), /尚未通过 Staging 后端验收/);
+    assert.equal(calls,0);
+  } finally {
+    globalThis.fetch = oldFetch;
+    if (oldConfig === undefined) delete globalThis.ZHENGMAI_CONFIG;
+    else globalThis.ZHENGMAI_CONFIG = oldConfig;
+  }
+});
+
+test("live search preserves an explicit AI-analysis status without exposing it as a lead field", async () => {
+  const oldConfig = globalThis.ZHENGMAI_CONFIG;
+  const oldFetch = globalThis.fetch;
+  globalThis.ZHENGMAI_CONFIG = {supabaseUrl:"https://staging.example.supabase.co",supabasePublishableKey:"public-test-key",liveSearchEnabled:true};
+  try {
+    const module = await import(`../services.mjs?ai-status-test=${Date.now()}`);
+    for (const [status, expected] of [
+      ["completed","completed"], ["not_configured","not_configured"],
+      ["disabled_by_policy","disabled_by_policy"],
+      ["unavailable","unavailable"], ["no_matches","no_matches"],
+      [undefined,"unknown"]
+    ]) {
+      globalThis.fetch = async () => ({ok:true,json:async () => ({
+        leads:[{name:"Verified Search Result",source:"https://source.example/article",website:"https://company.example"}],
+        ai:status ? {matchAnalysis:status} : undefined,
+        usage:{provider:"tavily",apiCredits:0,cacheHit:true}
+      })});
+      const leads = await module.searchLeads({...query,mode:"live"});
+      assert.equal(leads.aiStatus,expected);
+      assert.equal(Object.keys(leads).includes("aiStatus"),false);
+      assert.equal(leads[0].name,"Verified Search Result");
+    }
+  } finally {
+    globalThis.fetch = oldFetch;
+    if (oldConfig === undefined) delete globalThis.ZHENGMAI_CONFIG;
+    else globalThis.ZHENGMAI_CONFIG = oldConfig;
+  }
 });
 
 test("unsafe links are rejected and demo email clearly says fictional", () => {
@@ -37,6 +84,61 @@ test("unsafe links are rejected and demo email clearly says fictional", () => {
   const email = draftEmail({name:"Example Buyer", sourceType:"demo"}, "商用烤箱");
   assert.match(email, /演示草稿 · 虚构客户/);
   assert.match(email, /Subject: Zhengmai bakery equipment/);
+});
+
+test("email drafts cover five use cases without inventing quoted facts or mislabeling local templates as AI", () => {
+  const lead = {name:"Example Buyer", sourceType:"live", emailDraft:"AI first draft"};
+  assert.match(draftEmail(lead,"commercial oven","first_contact"),/^AI first draft/);
+  assert.match(draftEmail(lead,"commercial oven","first_contact"),/内部备注，发送前删除/);
+  assert.match(emailDraftSource(lead,"first_contact"),/AI/);
+  const expectations = [
+    ["follow_up",/follow up on my earlier note/i],
+    ["product_recommendation",/\[product\/model\]/],
+    ["oem_odm",/OEM\/ODM cooperation/i],
+    ["quotation_follow_up",/\[insert confirmed amount and currency\]/]
+  ];
+  for (const [type, pattern] of expectations) {
+    assert.match(draftEmail(lead,"commercial oven",type),pattern);
+    assert.match(emailDraftSource(lead,type),/本地规则模板；未调用 AI/);
+  }
+  const demo = draftEmail({...lead,sourceType:"demo",emailDraft:"synthetic AI draft"},"oven","first_contact");
+  assert.match(demo,/演示草稿 · 虚构客户 · 请勿发送/);
+  assert.doesNotMatch(demo,/synthetic AI draft/);
+  assert.match(emailDraftSource({...lead,sourceType:"demo"},"first_contact"),/请勿发送/);
+});
+
+test("malformed record fields render safely without mutating the stored source", () => {
+  const source = {saved:"yes",status:"unknown",note:7,history:{broken:true},contacts:[null,"bad",{name:"Valid"}],lead:null,custom:"preserved"};
+  const view = normalizeRecordForDisplay(source);
+  assert.equal(view.saved,false);
+  assert.equal(view.status,"待联系");
+  assert.equal(view.note,"");
+  assert.deepEqual(view.history,[]);
+  assert.deepEqual(view.contacts,[{name:"Valid"}]);
+  assert.equal(view.lead,null);
+  assert.equal(view.custom,"preserved");
+  assert.deepEqual(source.history,{broken:true});
+  assert.equal(source.saved,"yes");
+});
+
+test("market list failure degrades to global search without aborting app startup", async () => {
+  const failed = await loadMarkets(async () => ({ok:false}));
+  assert.deepEqual(failed,{markets:[],failed:true});
+  const invalid = await loadMarkets(async () => ({ok:true,json:async () => ({unexpected:"shape"})}));
+  assert.deepEqual(invalid,{markets:[],failed:true});
+  const malformedAlias = await loadMarkets(async () => ({ok:true,json:async () => [
+    {code:"MY",zh:"马来西亚",en:"Malaysia",aliases:{bad:"shape"}}
+  ]}));
+  assert.deepEqual(malformedAlias,{markets:[],failed:true});
+  const duplicateCode = await loadMarkets(async () => ({ok:true,json:async () => [
+    {code:"MY",zh:"马来西亚",en:"Malaysia"},{code:"MY",zh:"Malaysia",en:"Malaysia"}
+  ]}));
+  assert.deepEqual(duplicateCode,{markets:[],failed:true});
+  const loaded = await loadMarkets(async () => ({ok:true,json:async () => [
+    {code:"ZZ",zh:"乙",en:"Beta"},{code:"AA",zh:"甲",en:"Alpha"}
+  ]}));
+  assert.equal(loaded.failed,false);
+  assert.deepEqual(loaded.markets.map(market => market.code),["AA","ZZ"]);
 });
 
 test("CSV quotes cells and neutralizes spreadsheet formulas", () => {
@@ -237,4 +339,3 @@ test("an offline edit conflict keeps the current cloud record and a local recove
     assert.equal(attempts,1);
   } finally { repository.useUser(null); repository.setCloudAdapter(null); }
 });
-

@@ -1,6 +1,8 @@
+const STAGING_PROJECT_URL = "https://tcpwezjcuzuawvijqukl.supabase.co";
+
 const corsHeaders = (origin: string | null, allowed: string[]) => ({
   "Access-Control-Allow-Origin": origin && allowed.includes(origin) ? origin : "null",
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info, x-retry-count, traceparent, tracestate, baggage",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Vary": "Origin"
 });
@@ -18,7 +20,7 @@ const allowedOrigins = [...new Set([
 async function callAdminRpc(name: string, args: Record<string, unknown>) {
   const url = Deno.env.get("SUPABASE_URL")?.replace(/\/$/, "");
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new Error("server_configuration_missing");
+  if (url !== STAGING_PROJECT_URL || !key) throw new Error("server_configuration_missing");
   const response = await fetch(`${url}/rest/v1/rpc/${name}`, {method:"POST",
     headers:{apikey:key, Authorization:`Bearer ${key}`, "Content-Type":"application/json"},
     body:JSON.stringify(args), signal:AbortSignal.timeout(8_000), redirect:"error"});
@@ -37,11 +39,13 @@ Deno.serve(async request => {
   if (request.method === "OPTIONS") return new Response(null, {status:204, headers:cors});
   if (request.method !== "POST") return json({error:"method_not_allowed"}, 405, cors);
 
+  const projectUrl = Deno.env.get("SUPABASE_URL")?.replace(/\/$/, "");
+  if (projectUrl !== STAGING_PROJECT_URL) return json({error:"service_configuration_invalid"}, 503, cors);
+
   const bearer = (request.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i)?.[1];
-  const url = Deno.env.get("SUPABASE_URL")?.replace(/\/$/, "");
   const publicKey = Deno.env.get("SUPABASE_ANON_KEY");
-  if (!bearer || !url || !publicKey) return json({error:"authentication_required"}, 401, cors);
-  const identity = await fetch(`${url}/auth/v1/user`, {headers:{apikey:publicKey, Authorization:`Bearer ${bearer}`},
+  if (!bearer || !publicKey) return json({error:"authentication_required"}, 401, cors);
+  const identity = await fetch(`${projectUrl}/auth/v1/user`, {headers:{apikey:publicKey, Authorization:`Bearer ${bearer}`},
     signal:AbortSignal.timeout(8_000)}).catch(() => null);
   if (!identity?.ok) return json({error:"invalid_session"}, 401, cors);
   const user = await identity.json().catch(() => null);

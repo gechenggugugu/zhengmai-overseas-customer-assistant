@@ -2,6 +2,10 @@
 
 前端仍由同一套 `index.html`、`app.mjs` 和 `services.mjs` 驱动。Windows 启动器与静态网站均加载这些文件；只有填写 Supabase 项目配置后，登录、跨设备同步和真实搜索接口才会启用。
 
+## Supabase Free 运行边界
+
+Free 项目在低活跃时可能于 7 天后暂停，且没有自动数据库备份。暂停会使 Auth、云端记录同步和 Edge Functions 暂时不可用；项目所有者需要在 Dashboard 手动恢复并核验服务健康。本项目通过定期手动逻辑备份控制数据恢复风险，接受免费套餐可能暂停的可用性限制，不升级 Pro 或购买 PITR。依据：[Supabase Free Plan](https://supabase.com/docs/guides/deployment/going-into-prod#free-plan)、[数据库备份](https://supabase.com/docs/guides/platform/backups)。
+
 ## 组件
 
 - Supabase Auth：邮箱与密码登录；用户记录按 Auth 用户 ID 隔离。
@@ -38,7 +42,7 @@
 
 **不要使用**历史目录 [`backend/deployment/quota-rollout/README.md`](deployment/quota-rollout/README.md) 或 Staging 目录中的旧 SQL 生成器：前者保留历史远端命令及私有身份材料，后者拼接旧身份绑定迁移和旧额度假设，均已封存，仅可作为本地历史回归测试输入。不得复制其 SQL 输出到 Staging。当前状态和备份门见 [`backend/deployment/staging-quota/README.md`](deployment/staging-quota/README.md)。
 
-后续顺序：先解决 Staging 数据库安全连接；按审批进行只读 catalog/额度核验；创建最小快照并通过独立 PostgreSQL 恢复验证；然后依据已核实的远端结构与迁移历史，编写并审查一份精确的最小变更方案。不得直接重放旧身份绑定迁移，也不得把新环境候选顺序当作 Staging 实际迁移顺序。所有数据库写入、Edge Functions 部署、Secrets 修改和网站发布均须分别审批。不得运行 `supabase db push`，不得把私有部署包、数据库密码、Secret 或 service-role key 放入公开网站文件。
+后续顺序：先解决 Staging 数据库安全连接；按只读清单复核 catalog/额度；创建最小快照并通过独立 PostgreSQL 恢复验证；然后依据已核实的远端结构与迁移历史，编写并审查一份精确的最小变更方案。不得直接重放旧身份绑定迁移，也不得把新环境候选顺序当作 Staging 实际迁移顺序。用户已对既定 Staging 范围内的数据库变更、Edge Functions 部署、Secrets 修改和网站发布持续预授权，技术门通过后无需逐项询问；预授权不豁免备份/恢复门、不允许扩大范围或访问 Production。付费支出必须另获明确授权。不得运行 `supabase db push`，不得把私有部署包、数据库密码、Secret 或 service-role key 放入公开网站文件。
 
 Staging 部署前只核对所需 Secrets 名称/存在状态，不读取或记录值；函数源码来自 `backend/supabase/functions/`。此前的 OPTIONS/HTTP 状态不能证明部署源码、身份验证、Secrets 或真实搜索正常。
 
@@ -50,17 +54,17 @@ Staging 部署前只核对所需 Secrets 名称/存在状态，不读取或记�
 
 | 变量 | 用途 | 要求 |
 | --- | --- | --- |
-| `SUPABASE_URL` | 两个函数连接目标项目并校验登录会话 | 必需；仅应指向获批的 Staging |
+| `SUPABASE_URL` | 两个函数连接目标项目并校验登录会话 | 必需；运行时固定校验为 `https://tcpwezjcuzuawvijqukl.supabase.co`；其他目标在发送 Auth、RPC 或数据库请求前被拒绝 |
 | `SUPABASE_ANON_KEY` | 两个函数调用 Auth `/user` 验证来访会话 | 必需；只能用于服务端会话验证 |
 | `SUPABASE_SERVICE_ROLE_KEY` | 搜索函数进行配额结算/缓存读写；管理函数调用管理 RPC | 必需；仅存 Supabase 函数 Secrets，不得进入网站文件 |
 | `SEARCH_API_KEY` | 搜索供应商认证 | `leads-search` 真实搜索必需 |
 | `SEARCH_PROVIDER` | 搜索供应商选择；省略时使用 `tavily` | 当前零付费部署只允许 Tavily；任何其他值都在配额预扣及搜索供应商请求前拒绝 |
-| `AI_API_URL`、`AI_API_KEY`、`AI_MODEL` | 可选的线索匹配与邮件草稿增强 | 零付费 Staging 保持未配置；只有确认来源无收费且密钥仅存服务端后才可启用；三项齐备才会调用 |
+| `AI_API_URL`、`AI_API_KEY`、`AI_MODEL`、`AI_FREE_PLAN_CONFIRMED` | 可选的线索匹配与邮件草稿增强 | 零付费 Staging 保持未配置；只接受 Cloudflare 官方 Chat Completions URL 与当前已核实的 Free 可用模型；账户所有者未在 Dashboard 确认仍为 Workers Free 并显式设 `AI_FREE_PLAN_CONFIRMED=true` 时，服务端不发送 AI 请求或 key |
 | `APP_ORIGINS` | 两个函数允许的额外浏览器来源，逗号分隔 | 正式站点来源必需加入；本机默认仅含 `http://127.0.0.1:4173` |
 
 两函数在 `config.toml` 中关闭平台自动 JWT 门控，但各自在处理器内验证 Bearer 会话；不能据此省略验证或把 CORS 来源设为任意站点。CORS 响应允许当前 SDK 常用头以及重试/可选 trace-context 头；浏览器当前没有启用 trace propagation。Windows 本地启动默认端口被占用时可设 `ZHENGMAI_PORT`；若需从备用端口调用真实搜索，须先在获批的 Staging 函数 `APP_ORIGINS` 中精确加入对应 `http://127.0.0.1:<端口>`。这只是后端配置准备说明，本地变更不代表已修改 Staging Secrets。
 
-确认 `public-config.js` 的 `supabaseUrl` 和 publishable key 指向目标项目。公开配置可提交，但不能放 secret key、service-role key、搜索 API key 或数据库密码。管理员身份仅用 Auth `app_metadata.role=admin`，数据库从 `raw_app_meta_data.role` 再核验。
+确认 `public-config.js` 的 `supabaseUrl` 和 publishable key 指向目标项目。公开配置可提交，但不能放 secret key、service-role key、搜索 API key 或数据库密码。`liveSearchEnabled` 必须保持 `false`，直到 Staging 数据库、Edge Functions、服务端配置及真实来源验收均完成；仅凭项目 URL 拼出函数地址不能表示服务可用。管理员身份仅用 Auth `app_metadata.role=admin`，数据库从 `raw_app_meta_data.role` 再核验。
 
 浏览器会通过 Supabase JS SDK 使用 PKCE，令牌只存于 `sessionStorage`，关闭标签页后需要重新登录。此设置缩短会话持久性，但前端令牌仍可能被同源 XSS 读取；请继续保持依赖最少、对所有动态文本做转义，并配置严格 CSP。访客本地记录在用户登录后会显示显式导入按钮，只有点击后才合并到该账号。
 
@@ -76,7 +80,7 @@ Staging 部署前只核对所需 Secrets 名称/存在状态，不读取或记�
 - [ ] 候选 owner 标记只能由可信服务端通过 Auth Admin API 写入受保护的 `app_metadata`；不得使用用户可编辑的 `user_metadata` 或浏览器端 key。Dashboard 是否支持编辑此字段尚未核实，设置操作须先有不输出账号 metadata/凭据的可审查流程。操作顺序和备份门见 [`staging-quota/README.md`](deployment/staging-quota/README.md)。
 - [ ] 确认管理员来自 Auth `app_metadata.role=admin` / 数据库 `raw_app_meta_data.role=admin`。普通账号不得有预扣、确认、退款或管理员写 RPC 权限。
 - [ ] 确认 Staging 迁移基线，不重放已有迁移；客户资料、收藏、跟进及额度历史不得被删除或重置；先完成经验证备份和恢复。私有部署文件须从公开网站上传集和公开仓库排除。
-- [ ] 先通过 Staging 备份与恢复门；再分别取得 Staging 数据库迁移、Edge Function 部署、Secrets 修改、网站发布和专属额度授权的明确批准。
+- [ ] 先通过 Staging 真实备份与独立恢复门；按持续预授权执行门槛通过后的 Staging 数据库迁移、Edge Function 部署、Secrets 修改和网站发布，无需重复询问。专属额度目标身份须从受信任 Auth 上下文独立核实；任何付费服务仍须新的明确授权。
 
 ### 发布后验证
 
@@ -106,7 +110,9 @@ deno test --no-config --allow-net=127.0.0.1 tests/edge-deno-smoke.mjs
 
 HTTP 测试使用本机 Deno 服务器及模拟上游，检查会话、来源链接、成功确认、错误退款、零付费供应商白名单和管理员权限。Tavily 按发布时间窗口过滤。真实上线仍需 Staging 端到端验收。[Tavily Search API](https://docs.tavily.com/documentation/api-reference/endpoint/search)
 
-可选 AI 仅补充评分、匹配理由和英文草稿。返回项必须对应实际发给模型的来源。AI 请求不另传联系字段，搜索摘要仍作为输入证据。模型不可用时保留搜索供应商结果和规则初筛，不修改原始来源或联系方式。
+可选 AI 仅补充评分、匹配理由和英文草稿。返回项必须对应实际发给模型的来源。AI 请求不另传联系字段，搜索摘要仍作为输入证据。模型不可用时保留搜索供应商结果和规则初筛，不修改原始来源或联系方式。真实搜索界面会分别标明 AI 分析已完成、未配置、暂不可用、未匹配，旧缓存中没有状态标记时显示“未知”；未完成 AI 分析时不得将规则初筛表述为 AI 评分。`AI_API_*` 只可配置为已经确认不产生费用的服务；否则保持未配置。
+
+零付费 AI 候选：Cloudflare Workers AI 的 OpenAI 兼容 Chat Completions。当前 Edge Function 仅接受 `https://api.cloudflare.com/client/v4/accounts/<32位账户ID>/ai/v1/chat/completions` 和 `@cf/zai-org/glm-4.7-flash`；其他主机、路径或模型不会收到 key。还必须在服务端设置 `AI_FREE_PLAN_CONFIRMED=true`，否则即使 API URL/key/model 已配置，也不会请求 AI。该开关只是账户所有者确认标记，不会自动读取/证明 Cloudflare 套餐或账单设置；设为 true 前须由账户所有者在 Dashboard 确认账户处于 Workers Free，未启用 Workers Paid/预付额度。当前 Cloudflare 定价文档列出 Workers Free 每日 10,000 Neurons，Free 额度超限会停止请求；Workers Paid 超额按量计费，故不得升级或启用付费选项。`@cf/zai-org/glm-4.7-flash` 模型页标注 Zero Data Retention。当前项目未创建 Cloudflare 账户、未配置或测试令牌。官方依据：[Workers AI Free额度及 Paid 超额计费](https://developers.cloudflare.com/workers-ai/platform/pricing/)、[免费套餐可用模型](https://developers.cloudflare.com/changelog/post/2026-07-28-models-require-workers-paid/)、[OpenAI兼容接口及JSON输出](https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/)、[GLM-4.7-Flash模型与数据留存说明](https://developers.cloudflare.com/workers-ai/models/glm-4.7-flash/)、[API令牌权限](https://developers.cloudflare.com/fundamentals/api/reference/permissions/)。
 
 真实搜索和联系人挖掘失败时会在页面显示请求编号，便于管理员关联函数诊断日志。只有后端确认退款时才显示额度已退回。结算不明或网络断开时，可先刷新额度再决定是否重试。
 
@@ -119,5 +125,4 @@ HTTP 测试使用本机 Deno 服务器及模拟上游，检查会话、来源链
 这些云服务设置需要所有者登录并操作。本次未创建 Supabase 项目、执行线上迁移、部署函数、启用收费功能或填入任何密钥。
 
 更多安全背景：[Supabase RLS](https://supabase.com/docs/guides/database/postgres/row-level-security)、[API keys](https://supabase.com/docs/guides/getting-started/api-keys)、[Edge Function 部署](https://supabase.com/docs/guides/functions/deploy)。
-
 
