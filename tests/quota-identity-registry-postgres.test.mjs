@@ -77,11 +77,11 @@ test("candidate identity registry preserves approved synthetic binding and suppo
         return row.status;
       } finally { await db.exec("reset role"); }
     };
-    const setSpecial = async userId => {
+    const setSpecial = async (userId, actorId = quotaOwner) => {
       await db.exec("set role service_role");
       try {
         const {rows:[row]} = await db.query(
-          "select public.admin_set_shelly_user_server($1,$2) as result", [admin,userId]);
+          "select public.admin_set_shelly_user_server($1,$2) as result", [actorId,userId]);
         return row.result;
       } finally { await db.exec("reset role"); }
     };
@@ -97,6 +97,7 @@ test("candidate identity registry preserves approved synthetic binding and suppo
       await db.query("select set_config('request.jwt.claim.sub',$1,false)", [quotaOwner]);
       await db.query("select public.search_quota_authorize_special_user($1,$2)", [special,"Owner approved synthetic fixture"]);
     } finally { await db.exec("reset role"); }
+    await assert.rejects(setSpecial(special, admin), /quota_owner_required/);
     assert.deepEqual(await setSpecial(special), {configured:true});
     assert.equal((await status(special)).daily_limit, null);
     await assert.rejects(setSpecial(unlisted), /special_user_not_authorized/);
