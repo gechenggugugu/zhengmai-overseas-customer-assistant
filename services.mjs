@@ -137,6 +137,7 @@ export function uniqueLeads(leads) {
 }
 const providerFailureMessages = {
   search_provider_not_configured:"搜索服务尚未完成配置，请联系管理员。",
+  search_provider_limited:"免费搜索服务当前受到限制，可能是请求频率或免费额度暂时不可用；请联系管理员核对供应商状态。本项目不会自动切换到付费搜索。",
   search_provider_http_error:"搜索供应商暂时拒绝了请求，请稍后重试。",
   search_provider_invalid_json:"搜索供应商返回了无法读取的数据，请稍后重试。",
   search_provider_invalid_response:"搜索供应商返回的数据格式无效，请稍后重试。",
