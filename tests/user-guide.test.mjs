@@ -69,5 +69,5 @@ test("README warns that the existing public Pages deployment is stale and not St
 
 test("backend local test instructions match the CI Node version", () => {
   assert.match(ciWorkflow, /node-version:\s*22/);
-  assert.match(backend, /Node\\.js 22（与 CI 保持一致）或更高版本/);
+  assert.match(backend, /Node\.js 22（与 CI 保持一致）或更高版本/);
 });
