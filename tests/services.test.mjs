@@ -92,15 +92,18 @@ test("email drafts cover five use cases without inventing quoted facts or mislab
   assert.match(draftEmail(lead,"commercial oven","first_contact"),/内部备注，发送前删除/);
   assert.match(emailDraftSource(lead,"first_contact"),/AI/);
   const expectations = [
-    ["follow_up",/follow up on my earlier note/i],
+    ["follow_up",/checking in to see whether/i],
     ["product_recommendation",/\[product\/model\]/],
     ["oem_odm",/OEM\/ODM cooperation/i],
-    ["quotation_follow_up",/\[insert confirmed amount and currency\]/]
+    ["quotation_follow_up",/\[insert confirmed amount and currency, if available\]/]
   ];
   for (const [type, pattern] of expectations) {
     assert.match(draftEmail(lead,"commercial oven",type),pattern);
     assert.match(emailDraftSource(lead,type),/本地规则模板；未调用 AI/);
   }
+  assert.doesNotMatch(draftEmail(lead,"commercial oven","follow_up"),/earlier note|previous message|our last conversation/i);
+  assert.doesNotMatch(draftEmail(lead,"commercial oven","quotation_follow_up"),/quotation we discussed|as discussed/i);
+  assert.doesNotMatch(draftEmail(lead,"commercial oven","product_recommendation"),/you are exploring|your inquiry/i);
   const demo = draftEmail({...lead,sourceType:"demo",emailDraft:"synthetic AI draft"},"oven","first_contact");
   assert.match(demo,/演示草稿 · 虚构客户 · 请勿发送/);
   assert.doesNotMatch(demo,/synthetic AI draft/);
