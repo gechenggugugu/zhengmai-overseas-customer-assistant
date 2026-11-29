@@ -15,8 +15,8 @@
 /tests/staging-postgres-child-env-selftest.ps1
 /tests/staging-quota-postgres17-selftest.ps1
 /tests/auth-delete-retention-postgres17-selftest.ps1
+/tests/staging-identity-registry-postgres17-selftest.ps1
 backend/supabase/functions/.env
 backend/.env*
 !backend/.env.example
 node_modules/
-
