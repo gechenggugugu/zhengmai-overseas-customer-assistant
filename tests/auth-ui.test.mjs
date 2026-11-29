@@ -70,3 +70,26 @@ test("search mode changes and form reset discard stale AI and provider status", 
 test("AI policy guard status is visible and states that rule-based scoring is used", () => {
   assert.match(app, /disabled_by_policy:"AI 配置未通过免费套餐校验，分析已关闭；请确认账户仍为 Workers Free 且使用批准模型。匹配评分为规则初筛。"/);
 });
+
+test("contact discovery stays evidence-linked, unverified by default, and persists manual verification", () => {
+  const detailStart = app.indexOf('const contactBlock =');
+  const searchStart = app.indexOf('$("find-contacts").onclick');
+  const verifyStart = app.indexOf('$("detail-body").querySelectorAll("[data-contact-verify]")');
+  const draftStart = app.indexOf('$("draft").onclick', verifyStart);
+  assert.ok(detailStart !== -1 && searchStart > detailStart && verifyStart > searchStart && draftStart > verifyStart);
+  const display = app.slice(detailStart,searchStart);
+  const search = app.slice(searchStart,verifyStart);
+  const verify = app.slice(verifyStart,draftStart);
+  assert.match(display,/lead\.sourceType === "live" \? "" : "disabled"/);
+  assert.match(display,/证据来源：.*contact\.evidenceSource/);
+  assert.match(display,/contact\.verificationStatus \|\| "待核实"/);
+  assert.match(display,/人工核实后标记已核实/);
+  assert.match(search,/searchCompanyContacts\(lead, request\.signal\)/);
+  assert.match(search,/prior\?\.verificationStatus === "已核实"/);
+  assert.match(search,/contactsSearchedAt:result\.searchedAt/);
+  assert.match(search,/contactSearchStatus:contacts\.length \? "待核实" : "未找到"/);
+  assert.match(search,/updateRecord\(lead, \{contactSearchError:error\.message\}\)/);
+  assert.match(verify,/verificationStatus:button\.dataset\.status/);
+  assert.match(verify,/verifiedAt:button\.dataset\.status === "已核实" \? new Date\(\)\.toISOString\(\) : ""/);
+  assert.match(verify,/updateRecord\(lead, \{contacts\}\)/);
+});
