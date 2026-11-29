@@ -5,6 +5,7 @@ import {readFile} from "node:fs/promises";
 const markets = JSON.parse(await readFile(new URL("../backend/supabase/functions/_shared/markets.json", import.meta.url), "utf8"));
 const edge = await readFile(new URL("../backend/supabase/functions/leads-search/index.ts", import.meta.url), "utf8");
 const app = await readFile(new URL("../app.mjs", import.meta.url), "utf8");
+const services = await readFile(new URL("../services.mjs", import.meta.url), "utf8");
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 
 test("shared ISO market data contains all 249 ISO 3166-1 entries with Chinese and English names", () => {
@@ -18,7 +19,8 @@ test("country search uses one shared market config for searchable list and quick
   assert.match(html, /id="market-search"/);
   assert.match(html, /id="market-list" name="market"/);
   for (const code of ["MY", "AE", "AU", "VN", "SA"]) assert.match(html, new RegExp(`data-market="${code}"`));
-  assert.match(app, /fetch\("\.\/backend\/supabase\/functions\/_shared\/markets\.json"/);
+  assert.match(services, /fetcher\("\.\/backend\/supabase\/functions\/_shared\/markets\.json"/);
+  assert.match(app, /loadMarkets\(\)/);
   assert.match(app, /market\.code, market\.zh, market\.en, \.\.\.\(market\.aliases \|\| \[\]\)/);
   assert.ok(markets.find(market => market.code === "AE").aliases.includes("阿联酋"));
   assert.match(app, /全部市场（全球搜索）/);
