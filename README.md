@@ -12,7 +12,7 @@
 
 Staging 发布使用单独生成的目录，公开文件由 `site-files.json` 列出。预览目录的 Staging 公开 key 留空。获批后为目标站点配置 Staging 公开 key，并将站点来源加入 Auth 回跳和函数允许列表。打包方式见 [Staging 发布准备](./backend/deployment/staging-site/README.md)，日常操作见 [使用说明](./implementation.html)。
 
-**当前公开站点状态（2026-11-28 核查）：** `https://gechenggugugu.github.io/zhengmai-overseas-customer-assistant/` 返回 HTTP 200，但部署文件与当前源码不一致；其静态公开配置指向非 Staging 项目。不要用该地址进行 Staging 登录、搜索或其他验收。核查只读取了 GitHub 静态文件，没有请求 Supabase API。GitHub 仓库默认分支是 `main`，仓库 README 声称 Pages 从 `main` 根目录发布；只读比对发现 `main` 上的页面、应用、同步、样式、使用说明与市场数据文件都与当前本地源码不同。直接修改该公开分支可能触发线上发布。网站发布已在本项目持续预授权内，但只能在后端验收、核对 Pages 来源和 Staging 配置正确后进行。
+**当前公开站点状态（2026-11-29 复核）：** `https://gechenggugugu.github.io/zhengmai-overseas-customer-assistant/` 曾返回 HTTP 200，但部署文件与当前源码不一致，旧静态配置指向非 Staging 项目。今天在 Chrome 中观察到已打开的公开页面仍显示“真实搜索”、既有结果及 CSV 导出；当前本地源码则关闭真实搜索并使用 XLSX 导出，二者不一致。此次只观察已有页面，没有点击登录、搜索或触发操作；不把页面显示的旧结果当作 Staging 验收证据，也不要用该地址登录、搜索或验收。此前 GitHub 静态文件比对发现 `main` 上的页面、应用、同步、样式、使用说明与市场数据文件均与本地源码不同。直接修改该公开分支可能触发线上发布；只有完成后端验收、核对 Pages 来源和 Staging 配置后才考虑更新公开站点。
 
 ## 云端登录与跨设备同步
 
@@ -25,6 +25,3 @@ Staging 发布使用单独生成的目录，公开文件由 `site-files.json` �
 ## 验证
 
 安装 Node.js 后运行 `node --test tests/*.test.mjs`。应用与 Windows 启动不依赖 Node.js；Node 仅运行开发测试。
-
-
-
