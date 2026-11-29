@@ -50,6 +50,66 @@ test("a Staging URL alone cannot enable real search or trigger an HTTP request",
   }
 });
 
+test("company contact search sends the authenticated company context and preserves source evidence", async () => {
+  const oldConfig = globalThis.ZHENGMAI_CONFIG;
+  const oldFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.ZHENGMAI_CONFIG = {supabaseUrl:"https://tcpwezjcuzuawvijqukl.supabase.co",supabasePublishableKey:"public-test-key",
+    searchEndpoint:"https://tcpwezjcuzuawvijqukl.supabase.co/functions/v1/leads-search",liveSearchEnabled:true};
+  globalThis.fetch = async (url, options) => {
+    calls.push({url,options});
+    return Response.json({contacts:[{name:"Jane Doe",position:"Procurement Manager",email:"jane@example.test",
+      evidenceSource:"https://company.example/team",evidence:"Acme Bakery procurement page",verificationStatus:"待核实"}],
+      usage:{provider:"tavily",apiCredits:1,cacheHit:false}});
+  };
+  const module = await import(`../services.mjs?contact-contract-test=${Date.now()}`);
+  module.repository.setCloudAdapter({accessToken:async () => "synthetic-session-token"});
+  try {
+    const company = {sourceType:"live",name:"Acme Bakery",website:"https://company.example",market:"美国"};
+    const response = await module.searchCompanyContacts(company);
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].url,globalThis.ZHENGMAI_CONFIG.searchEndpoint);
+    assert.equal(calls[0].options.headers.Authorization,"Bearer synthetic-session-token");
+    assert.equal(calls[0].options.headers.apikey,"public-test-key");
+    const body = JSON.parse(calls[0].options.body);
+    assert.equal(body.action,"contacts");
+    assert.deepEqual(body.company,{name:"Acme Bakery",website:"https://company.example",market:"美国"});
+    assert.match(body.requestId,/^[0-9a-f-]{36}$/i);
+    assert.equal(response.contacts[0].evidenceSource,"https://company.example/team");
+    assert.equal(response.contacts[0].verificationStatus,"待核实");
+    assert.deepEqual(response.usage,{provider:"tavily",apiCredits:1,cacheHit:false});
+  } finally {
+    module.repository.setCloudAdapter(null);
+    globalThis.fetch = oldFetch;
+    if (oldConfig === undefined) delete globalThis.ZHENGMAI_CONFIG;
+    else globalThis.ZHENGMAI_CONFIG = oldConfig;
+  }
+});
+
+test("provider rate or Free-credit limit gives actionable guidance without a paid fallback", async () => {
+  const oldConfig = globalThis.ZHENGMAI_CONFIG;
+  const oldFetch = globalThis.fetch;
+  globalThis.ZHENGMAI_CONFIG = {supabaseUrl:"https://tcpwezjcuzuawvijqukl.supabase.co",supabasePublishableKey:"public-test-key",
+    searchEndpoint:"https://tcpwezjcuzuawvijqukl.supabase.co/functions/v1/leads-search",liveSearchEnabled:true};
+  globalThis.fetch = async () => Response.json({code:"search_provider_limited",quotaRefunded:true,
+    requestId:"123e4567-e89b-42d3-a456-426614174000"},{status:503});
+  try {
+    const module = await import(`../services.mjs?provider-limit-test=${Date.now()}`);
+    await assert.rejects(module.searchLeads({...query,mode:"live"}),error => {
+      assert.match(error.message,/免费搜索服务当前受到限制/);
+      assert.match(error.message,/免费额度/);
+      assert.match(error.message,/不会自动切换到付费搜索/);
+      assert.match(error.message,/本次额度已退回/);
+      assert.match(error.message,/123e4567-e89b-42d3-a456-426614174000/);
+      return true;
+    });
+  } finally {
+    globalThis.fetch = oldFetch;
+    if (oldConfig === undefined) delete globalThis.ZHENGMAI_CONFIG;
+    else globalThis.ZHENGMAI_CONFIG = oldConfig;
+  }
+});
+
 test("live search preserves an explicit AI-analysis status without exposing it as a lead field", async () => {
   const oldConfig = globalThis.ZHENGMAI_CONFIG;
   const oldFetch = globalThis.fetch;
