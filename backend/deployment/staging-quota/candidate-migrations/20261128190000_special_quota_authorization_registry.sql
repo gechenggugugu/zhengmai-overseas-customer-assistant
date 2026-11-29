@@ -16,6 +16,72 @@ begin
 end;
 $preflight$;
 
+-- CREATE TABLE IF NOT EXISTS alone would silently accept a conflicting table
+-- left by a manual/partial rollout. Validate any existing registry shape
+-- before changing quota functions so drift fails inside this transaction.
+do $registry_shape_preflight$
+declare
+  relation oid;
+  auth_relation oid := pg_catalog.to_regclass('auth.users');
+  auth_id_attribute smallint;
+  user_attribute smallint;
+  actor_attribute smallint;
+begin
+  select attribute.attnum into auth_id_attribute
+    from pg_catalog.pg_attribute as attribute
+   where attribute.attrelid = auth_relation and attribute.attname = 'id'
+     and not attribute.attisdropped;
+
+  relation := pg_catalog.to_regclass('public.search_quota_authorized_users');
+  if relation is not null then
+    select attribute.attnum into user_attribute
+      from pg_catalog.pg_attribute as attribute
+     where attribute.attrelid = relation and attribute.attname = 'user_id'
+       and not attribute.attisdropped;
+    if (select pg_catalog.count(*) from pg_catalog.pg_attribute
+         where attrelid = relation and attnum > 0 and not attisdropped) <> 3
+       or not exists(select 1 from pg_catalog.pg_attribute where attrelid = relation and attname = 'user_id' and atttypid = 'uuid'::regtype and attnotnull and not attisdropped)
+       or not exists(select 1 from pg_catalog.pg_attribute where attrelid = relation and attname = 'authorized_at' and atttypid = 'timestamptz'::regtype and attnotnull and not attisdropped)
+       or not exists(select 1 from pg_catalog.pg_attribute where attrelid = relation and attname = 'revoked_at' and atttypid = 'timestamptz'::regtype and not attnotnull and not attisdropped)
+       or (select pg_catalog.count(*) from pg_catalog.pg_constraint where conrelid = relation) <> 2
+       or not exists(select 1 from pg_catalog.pg_constraint where conrelid = relation and contype = 'p' and conkey = array[user_attribute]::smallint[])
+       or not exists(select 1 from pg_catalog.pg_constraint where conrelid = relation and contype = 'f' and conkey = array[user_attribute]::smallint[] and confrelid = auth_relation and confkey = array[auth_id_attribute]::smallint[] and confdeltype = 'c')
+       or not exists(select 1 from pg_catalog.pg_attrdef where adrelid = relation and adnum = (select attnum from pg_catalog.pg_attribute where attrelid = relation and attname = 'authorized_at' and not attisdropped)) then
+      raise exception 'special_user_authorization_registry_shape_mismatch: authorized_users';
+    end if;
+  end if;
+
+  relation := pg_catalog.to_regclass('public.search_quota_authorization_events');
+  if relation is not null then
+    select attribute.attnum into user_attribute
+      from pg_catalog.pg_attribute as attribute
+     where attribute.attrelid = relation and attribute.attname = 'event_id'
+       and not attribute.attisdropped;
+    select attribute.attnum into actor_attribute
+      from pg_catalog.pg_attribute as attribute
+     where attribute.attrelid = relation and attribute.attname = 'actor_user_id'
+       and not attribute.attisdropped;
+    if (select pg_catalog.count(*) from pg_catalog.pg_attribute
+         where attrelid = relation and attnum > 0 and not attisdropped) <> 7
+       or not exists(select 1 from pg_catalog.pg_attribute where attrelid = relation and attname = 'event_id' and atttypid = 'bigint'::regtype and attnotnull and attidentity = 'a' and not attisdropped)
+       or not exists(select 1 from pg_catalog.pg_attribute where attrelid = relation and attname = 'user_id' and atttypid = 'uuid'::regtype and attnotnull and not attisdropped)
+       or not exists(select 1 from pg_catalog.pg_attribute where attrelid = relation and attname = 'actor_user_id' and atttypid = 'uuid'::regtype and not attnotnull and not attisdropped)
+       or not exists(select 1 from pg_catalog.pg_attribute where attrelid = relation and attname = 'action' and atttypid = 'text'::regtype and attnotnull and not attisdropped)
+       or not exists(select 1 from pg_catalog.pg_attribute where attrelid = relation and attname = 'reason' and atttypid = 'text'::regtype and attnotnull and not attisdropped)
+       or not exists(select 1 from pg_catalog.pg_attribute where attrelid = relation and attname = 'database_role' and atttypid = 'name'::regtype and attnotnull and not attisdropped)
+       or not exists(select 1 from pg_catalog.pg_attribute where attrelid = relation and attname = 'occurred_at' and atttypid = 'timestamptz'::regtype and attnotnull and not attisdropped)
+       or (select pg_catalog.count(*) from pg_catalog.pg_constraint where conrelid = relation) <> 4
+       or not exists(select 1 from pg_catalog.pg_constraint where conrelid = relation and contype = 'p' and conkey = array[user_attribute]::smallint[])
+       or not exists(select 1 from pg_catalog.pg_constraint where conrelid = relation and contype = 'f' and conkey = array[actor_attribute]::smallint[] and confrelid = auth_relation and confkey = array[auth_id_attribute]::smallint[] and confdeltype = 'n')
+       or not exists(select 1 from pg_catalog.pg_constraint as constraint_row where conrelid = relation and contype = 'c' and pg_catalog.strpos(pg_catalog.lower(pg_catalog.pg_get_constraintdef(constraint_row.oid)), 'authorize') > 0 and pg_catalog.strpos(pg_catalog.lower(pg_catalog.pg_get_constraintdef(constraint_row.oid)), 'revoke') > 0)
+       or not exists(select 1 from pg_catalog.pg_constraint as constraint_row where conrelid = relation and contype = 'c' and pg_catalog.strpos(pg_catalog.lower(pg_catalog.pg_get_constraintdef(constraint_row.oid)), 'length') > 0 and pg_catalog.strpos(pg_catalog.lower(pg_catalog.pg_get_constraintdef(constraint_row.oid)), 'btrim') > 0 and pg_catalog.strpos(pg_catalog.pg_get_constraintdef(constraint_row.oid), '12') > 0 and pg_catalog.strpos(pg_catalog.pg_get_constraintdef(constraint_row.oid), '500') > 0)
+       or (select pg_catalog.count(*) from pg_catalog.pg_attrdef where adrelid = relation) <> 2 then
+      raise exception 'special_user_authorization_registry_shape_mismatch: authorization_events';
+    end if;
+  end if;
+end;
+$registry_shape_preflight$;
+
 create table if not exists public.search_quota_authorized_users (
   user_id uuid primary key references auth.users(id) on delete cascade,
   authorized_at timestamptz not null default pg_catalog.clock_timestamp(),
@@ -219,8 +285,13 @@ create or replace function public.admin_set_search_quota_limits_server(
 )
 returns jsonb language plpgsql security definer set search_path = '' as $$
 begin
-  if p_admin_user_id is null or public.search_quota_is_admin(p_admin_user_id) is not true then
-    raise exception 'admin_required' using errcode = '42501';
+  if p_admin_user_id is null or not exists (
+    select 1 from auth.users as actor
+     where actor.id = p_admin_user_id
+       and actor.raw_app_meta_data ->> 'role' = 'admin'
+       and actor.raw_app_meta_data ->> 'quota_authorization_owner' = 'true'
+  ) then
+    raise exception 'quota_owner_required' using errcode = '42501';
   end if;
   if p_monthly_limit is null or p_monthly_limit not between 1 and 1000 then
     raise exception 'monthly_quota_out_of_range' using errcode = '22023';
@@ -301,8 +372,13 @@ create or replace function public.admin_set_shelly_user_server(
 )
 returns jsonb language plpgsql security definer set search_path = '' as $$
 begin
-  if p_admin_user_id is null or public.search_quota_is_admin(p_admin_user_id) is not true then
-    raise exception 'admin_required' using errcode = '42501';
+  if p_admin_user_id is null or not exists (
+    select 1 from auth.users as actor
+     where actor.id = p_admin_user_id
+       and actor.raw_app_meta_data ->> 'role' = 'admin'
+       and actor.raw_app_meta_data ->> 'quota_authorization_owner' = 'true'
+  ) then
+    raise exception 'quota_owner_required' using errcode = '42501';
   end if;
   if p_user_id is null then
     delete from public.search_quota_special_users as special where special.slot = 'shelly';
