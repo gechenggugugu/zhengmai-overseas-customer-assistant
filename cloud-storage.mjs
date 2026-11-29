@@ -23,6 +23,10 @@ export function createCloudStore(config, sdk = globalThis.supabase) {
       const result = unwrap(await client.functions.invoke("quota-admin", {body:{action:"set_monthly_limit", monthlyLimit}}));
       return result?.result;
     },
+    authorizeSpecialQuotaUser:async (userId, reason) =>
+      unwrap(await client.rpc("search_quota_authorize_special_user", {p_user_id:userId, p_reason:reason})),
+    revokeSpecialQuotaUser:async (userId, reason) =>
+      unwrap(await client.rpc("search_quota_revoke_special_user_authorization", {p_user_id:userId, p_reason:reason})),
     onAuthStateChange:callback => client.auth.onAuthStateChange((_event, session) => callback(session)),
     signIn:async (email, password) => unwrap(await client.auth.signInWithPassword({email:String(email).trim().toLowerCase(), password})).session,
     signUp:async (email, password) => {

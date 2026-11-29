@@ -77,12 +77,10 @@ test("candidate identity registry preserves approved synthetic binding and suppo
         return row.status;
       } finally { await db.exec("reset role"); }
     };
-    const setSpecial = async (userId, actorId = quotaOwner) => {
+    const callServiceIdentitySetter = async (userId, actorId = quotaOwner) => {
       await db.exec("set role service_role");
       try {
-        const {rows:[row]} = await db.query(
-          "select public.admin_set_shelly_user_server($1,$2) as result", [actorId,userId]);
-        return row.result;
+        return db.query("select public.admin_set_shelly_user_server($1,$2) as result", [actorId,userId]);
       } finally { await db.exec("reset role"); }
     };
 
@@ -95,19 +93,26 @@ test("candidate identity registry preserves approved synthetic binding and suppo
     await db.exec("set role authenticated");
     try {
       await db.query("select set_config('request.jwt.claim.sub',$1,false)", [quotaOwner]);
-      await db.query("select public.search_quota_authorize_special_user($1,$2)", [special,"Owner approved synthetic fixture"]);
+      const configured = await db.query("select public.search_quota_authorize_special_user($1,$2) as result",
+        [special,"Owner approved synthetic fixture"]);
+      assert.deepEqual(configured.rows[0].result,{authorized:true,configured:true,changed:true});
     } finally { await db.exec("reset role"); }
-    await assert.rejects(setSpecial(special, admin), /quota_owner_required/);
-    assert.deepEqual(await setSpecial(special), {configured:true});
+    assert.deepEqual((await db.query("select user_id from public.search_quota_special_users where slot='shelly'")).rows,
+      [{user_id:special}], "owner authorization must atomically create the active binding");
+    await assert.rejects(callServiceIdentitySetter(special), /permission denied/i,
+      "service_role must not impersonate the owner through a caller-supplied UUID");
     assert.equal((await status(special)).daily_limit, null);
-    await assert.rejects(setSpecial(unlisted), /special_user_not_authorized/);
+    await assert.rejects(callServiceIdentitySetter(unlisted), /permission denied/i);
 
     await db.exec("set role authenticated");
     try {
       await db.query("select set_config('request.jwt.claim.sub',$1,false)", [quotaOwner]);
-      await db.query("select public.search_quota_authorize_special_user($1,$2)", [approvedLater,"Owner approved synthetic fixture"]);
+      const configuredLater = await db.query("select public.search_quota_authorize_special_user($1,$2) as result",
+        [approvedLater,"Owner approved synthetic fixture"]);
+      assert.deepEqual(configuredLater.rows[0].result,{authorized:true,configured:true,changed:true});
     } finally { await db.exec("reset role"); }
-    assert.deepEqual(await setSpecial(approvedLater), {configured:true});
+    assert.deepEqual((await db.query("select user_id from public.search_quota_authorized_users where revoked_at is null")).rows,
+      [{user_id:approvedLater}], "reassignment must revoke the previous special authorization atomically");
     const specialStatus = await status(approvedLater);
     assert.equal(specialStatus.daily_limit, null);
     assert.equal(specialStatus.monthly_limit, 1000);
@@ -131,6 +136,9 @@ test("candidate identity registry preserves approved synthetic binding and suppo
         [approvedLater,"Owner revoked synthetic fixture"]);
     } finally { await db.exec("reset role"); }
     assert.equal(revoked.rows[0].result.authorized, false);
+    assert.equal(revoked.rows[0].result.configured, false);
+    assert.deepEqual((await db.query("select count(*)::int as n from public.search_quota_special_users where user_id=$1",[approvedLater])).rows[0],
+      {n:0}, "revocation must clear the active binding in the same transaction");
     assert.equal((await status(approvedLater)).daily_limit, 5);
     await db.exec("set role authenticated");
     try {
@@ -155,11 +163,11 @@ test("candidate identity registry preserves approved synthetic binding and suppo
              has_table_privilege('authenticated','public.search_quota_authorization_events','select') as user_audit_read,
              has_table_privilege('service_role','public.search_quota_authorization_events','select') as service_audit_read,
               has_function_privilege('service_role','public.search_quota_authorize_special_user(uuid,text)','execute') as service_can_authorize,
+              has_function_privilege('service_role','public.admin_set_shelly_user_server(uuid,uuid)','execute') as service_can_set_identity,
               has_function_privilege('authenticated','public.search_quota_authorize_special_user(uuid,text)','execute') as owner_gate_callable,
               has_function_privilege('authenticated','public.search_quota_revoke_special_user_authorization(uuid,text)','execute') as user_can_revoke
     `);
     assert.deepEqual(acl, {anon_read:false,user_read:false,service_insert:false,anon_audit_read:false,user_audit_read:false,
-      service_audit_read:false,service_can_authorize:false,owner_gate_callable:true,user_can_revoke:true});
+      service_audit_read:false,service_can_authorize:false,service_can_set_identity:false,owner_gate_callable:true,user_can_revoke:true});
   } finally { await db.close(); }
 });
-

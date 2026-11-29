@@ -193,6 +193,10 @@ begin
   select 5, least(settings.monthly_limit, 1000) into daily_cap, monthly_cap
     from public.search_quota_settings as settings where settings.singleton = true for share;
   if not found then raise exception 'quota_settings_missing' using errcode = '55000'; end if;
+  -- Shared advisory locking preserves parallel reservations while excluding
+  -- owner changes to the single special-user slot until settlement is safe.
+  perform pg_catalog.pg_advisory_xact_lock_shared(
+    pg_catalog.hashtextextended('search_quota_special_users:shelly', 0));
   select special.user_id into configured_shelly_id from public.search_quota_special_users as special
     join public.search_quota_authorized_users as authorized on authorized.user_id = special.user_id
    where special.slot = 'shelly' and authorized.revoked_at is null for share;
@@ -309,6 +313,9 @@ create or replace function public.search_quota_authorize_special_user(
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   actor_user_id uuid := auth.uid();
+  previous_user_id uuid;
+  already_authorized boolean := false;
+  changed_at timestamptz := pg_catalog.clock_timestamp();
 begin
   if actor_user_id is null or not exists (
     select 1 from auth.users as actor
@@ -323,13 +330,40 @@ begin
   if not exists (select 1 from auth.users as users where users.id = p_user_id) then
     raise exception 'special_auth_user_not_found' using errcode = '22023';
   end if;
+  -- Serialize this one-slot binding so concurrent owners cannot leave audit
+  -- history and the active mapping out of sync.
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('search_quota_special_users:shelly', 0));
+  select special.user_id into previous_user_id
+    from public.search_quota_special_users as special
+   where special.slot = 'shelly' for update;
+  if previous_user_id = p_user_id then
+    select authorized.revoked_at is null into already_authorized
+      from public.search_quota_authorized_users as authorized
+     where authorized.user_id = p_user_id for update;
+    if coalesce(already_authorized, false) then
+      return pg_catalog.jsonb_build_object('authorized', true, 'configured', true, 'changed', false);
+    end if;
+  end if;
+  if previous_user_id is not null and previous_user_id <> p_user_id then
+    update public.search_quota_authorized_users
+       set revoked_at = changed_at
+     where user_id = previous_user_id and revoked_at is null;
+    if found then
+      insert into public.search_quota_authorization_events(user_id, actor_user_id, action, reason, occurred_at)
+      values (previous_user_id, actor_user_id, 'revoke', pg_catalog.btrim(p_reason), changed_at);
+    end if;
+  end if;
   insert into public.search_quota_authorized_users(user_id, authorized_at, revoked_at)
-  values (p_user_id, pg_catalog.clock_timestamp(), null)
-  on conflict (user_id) do update set authorized_at = excluded.authorized_at,
-    revoked_at = null;
-  insert into public.search_quota_authorization_events(user_id, actor_user_id, action, reason)
-  values (p_user_id, actor_user_id, 'authorize', pg_catalog.btrim(p_reason));
-  return pg_catalog.jsonb_build_object('authorized', true);
+  values (p_user_id, changed_at, null)
+  on conflict (user_id) do update set authorized_at = excluded.authorized_at, revoked_at = null;
+  insert into public.search_quota_special_users(slot, user_id, created_by, created_at)
+  values ('shelly', p_user_id, actor_user_id, changed_at)
+  on conflict (slot) do update set user_id = excluded.user_id,
+    created_by = excluded.created_by, created_at = excluded.created_at;
+  insert into public.search_quota_authorization_events(user_id, actor_user_id, action, reason, occurred_at)
+  values (p_user_id, actor_user_id, 'authorize', pg_catalog.btrim(p_reason), changed_at);
+  return pg_catalog.jsonb_build_object('authorized', true, 'configured', true, 'changed', true);
 end;
 $$;
 
@@ -339,6 +373,9 @@ create or replace function public.search_quota_revoke_special_user_authorization
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   actor_user_id uuid := auth.uid();
+  changed_at timestamptz := pg_catalog.clock_timestamp();
+  registry_changed boolean := false;
+  binding_changed boolean := false;
 begin
   if actor_user_id is null or not exists (
     select 1 from auth.users as actor
@@ -350,14 +387,21 @@ begin
   if p_reason is null or pg_catalog.length(pg_catalog.btrim(p_reason)) not between 12 and 500 then
     raise exception 'special_authorization_audit_required' using errcode = '22023';
   end if;
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('search_quota_special_users:shelly', 0));
+  delete from public.search_quota_special_users as special
+   where special.slot = 'shelly' and special.user_id = p_user_id;
+  binding_changed := found;
   update public.search_quota_authorized_users
-     set revoked_at = pg_catalog.clock_timestamp()
+     set revoked_at = changed_at
    where user_id = p_user_id and revoked_at is null;
-  if found then
-    insert into public.search_quota_authorization_events(user_id, actor_user_id, action, reason)
-    values (p_user_id, actor_user_id, 'revoke', pg_catalog.btrim(p_reason));
+  registry_changed := found;
+  if registry_changed or binding_changed then
+    insert into public.search_quota_authorization_events(user_id, actor_user_id, action, reason, occurred_at)
+    values (p_user_id, actor_user_id, 'revoke', pg_catalog.btrim(p_reason), changed_at);
   end if;
-  return pg_catalog.jsonb_build_object('authorized', false, 'changed', found);
+  return pg_catalog.jsonb_build_object('authorized', false, 'configured', not binding_changed,
+    'changed', registry_changed or binding_changed);
 end;
 $$;
 
@@ -401,7 +445,6 @@ revoke all on function public.admin_set_shelly_user(uuid) from public, anon, aut
 revoke all on function public.admin_set_search_quota_limits_server(uuid, integer) from public, anon, authenticated, service_role;
 revoke all on function public.admin_set_shelly_user_server(uuid, uuid) from public, anon, authenticated, service_role;
 grant execute on function public.admin_set_search_quota_limits_server(uuid, integer) to service_role;
-grant execute on function public.admin_set_shelly_user_server(uuid, uuid) to service_role;
 
 drop function if exists public.consume_search_daily_limit();
 drop function if exists public.consume_search_daily_limit(integer);

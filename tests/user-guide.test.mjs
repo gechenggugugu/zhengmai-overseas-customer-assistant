@@ -22,6 +22,13 @@ test("user guide explains contact verification and the free provider credit boun
   assert.match(guide,/应用内的 1000 次月上限不代表供应商账户的实时剩余额度/);
 });
 
+test("user guide documents owner-only quota identity controls and the pending deployment gate", () => {
+  assert.match(guide,/专属额度管理（仅账号所有者）/);
+  assert.match(guide,/普通管理员不会看到此入口/);
+  assert.match(guide,/在同一数据库事务中撤销/);
+  assert.match(guide,/Staging 尚未完成备份、迁移和部署/);
+});
+
 test("user guide documents the local alternate port and loopback limit", () => {
   assert.match(guide, /ZHENGMAI_PORT/);
   assert.match(guide, /加入 Staging 函数允许列表/);

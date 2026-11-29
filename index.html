@@ -72,6 +72,12 @@
         <div class="form-actions"><button class="primary" type="submit">保存月度额度</button></div>
       </form>
       <p id="special-quota-status" class="muted" hidden></p>
+      <form id="special-quota-form" hidden>
+        <p>仅账号所有者可管理每日不限额账号。操作会写入授权审计记录；输入的 Auth UUID 和原因不会显示在普通管理员界面。</p>
+        <label>目标账号 Auth UUID<input name="userId" autocomplete="off" spellcheck="false" required></label>
+        <label>操作原因<textarea name="reason" minlength="12" maxlength="500" required></textarea></label>
+        <div class="form-actions"><button class="primary" type="submit" value="authorize">授权并设为专属账号</button><button type="submit" value="revoke">撤销专属额度</button></div>
+      </form>
     </section>
     <section class="panel results" id="results-panel" aria-busy="false">
       <div class="section-heading"><div><h2 id="view-title">搜索结果</h2><p id="count" aria-live="polite"></p></div><button id="export">导出 Excel</button></div>
@@ -81,8 +87,7 @@
     <footer><a href="./implementation.html" target="_blank" rel="noopener">使用说明</a></footer>
   </div>
 </main>
-<dialog id="details"><div class="dialog-head"><h2 id="detail-title">客户详情</h2><button id="close" aria-label="关闭详情">关闭</button></div><div id="detail-body"></div></dialog>
+<dialog id="details" aria-labelledby="detail-title"><div class="dialog-head"><h2 id="detail-title">客户详情</h2><button id="close" aria-label="关闭详情">关闭</button></div><div id="detail-body"></div></dialog>
 <div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>
-

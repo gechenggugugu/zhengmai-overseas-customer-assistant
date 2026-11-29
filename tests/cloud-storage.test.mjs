@@ -36,6 +36,22 @@ test("Supabase adapter remains disabled without project configuration", () => {
   assert.equal(createCloudStore({},{}).isConfigured(),false);
 });
 
+test("special quota authorization calls only owner-gated database RPCs and returns no identity data", async () => {
+  const calls = [];
+  const client = {rpc:async (name,args) => {calls.push({name,args});return {data:{authorized:true,configured:true,changed:true},error:null}}};
+  const store = createCloudStore({supabaseUrl:"https://project.example",supabaseAnonKey:"publishable"},
+    {createClient:() => client});
+  const userId = "11111111-1111-4111-8111-111111111111";
+  const reason = "Owner approved synthetic account";
+  const result = await store.authorizeSpecialQuotaUser(userId,reason);
+  assert.deepEqual(result,{authorized:true,configured:true,changed:true});
+  await store.revokeSpecialQuotaUser(userId,reason);
+  assert.deepEqual(calls,[
+    {name:"search_quota_authorize_special_user",args:{p_user_id:userId,p_reason:reason}},
+    {name:"search_quota_revoke_special_user_authorization",args:{p_user_id:userId,p_reason:reason}}
+  ]);
+});
+
 function makePageStore(records, {serverLimit = 1000, repeatPage = false} = {}) {
   const requests = [];
   const client = {

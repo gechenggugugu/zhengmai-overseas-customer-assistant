@@ -25,6 +25,21 @@ test("identity registry migration is identity-free, private and server gated", a
   assert.match(sql, /perform 1 from public\.search_quota_authorized_users as authorized[\s\S]*for share;[\s\S]*if not found then[\s\S]*special_user_not_authorized/);
   assert.match(sql, /create or replace function public\.search_quota_authorize_special_user\([\s\S]*?p_reason text[\s\S]*?security definer set search_path = '' as \$\$/);
   assert.match(sql, /create or replace function public\.search_quota_revoke_special_user_authorization\([\s\S]*?p_reason text[\s\S]*?security definer set search_path = '' as \$\$/);
+  const authorize = sql.slice(sql.indexOf("create or replace function public.search_quota_authorize_special_user"),
+    sql.indexOf("create or replace function public.search_quota_revoke_special_user_authorization"));
+  const revoke = sql.slice(sql.indexOf("create or replace function public.search_quota_revoke_special_user_authorization"),
+    sql.indexOf("revoke all on function public.search_quota_authorize_special_user"));
+  assert.match(authorize, /pg_advisory_xact_lock[\s\S]*?insert into public\.search_quota_authorized_users[\s\S]*?insert into public\.search_quota_special_users[\s\S]*?insert into public\.search_quota_authorization_events/);
+  const reserve = sql.slice(sql.indexOf("create or replace function public.reserve_search_quota"),
+    sql.indexOf("create or replace function public.admin_set_search_quota_limits_server"));
+  assert.match(reserve,/pg_advisory_xact_lock_shared[\s\S]*?select special\.user_id/,
+    "parallel reservations must coordinate with owner reassignment without serializing each other");
+  assert.match(authorize, /previous_user_id[\s\S]*?action, reason, occurred_at[\s\S]*?'revoke'/,
+    "reassigning the single special slot must revoke and audit the previous identity in the same transaction");
+  assert.match(revoke, /pg_advisory_xact_lock[\s\S]*?delete from public\.search_quota_special_users[\s\S]*?update public\.search_quota_authorized_users[\s\S]*?insert into public\.search_quota_authorization_events/,
+    "revocation must atomically remove the active binding, authorization and record the change");
+  assert.match(authorize, /return pg_catalog\.jsonb_build_object\('authorized', true, 'configured', true/);
+  assert.doesNotMatch(authorize + revoke, /jsonb_build_object\([^;]*user_id/);
   assert.equal((sql.match(/raw_app_meta_data ->> 'quota_authorization_owner' = 'true'/g) || []).length, 4);
   assert.match(sql, /create or replace function public\.admin_set_search_quota_limits_server\([\s\S]*?actor\.raw_app_meta_data ->> 'role' = 'admin'[\s\S]*?raise exception 'admin_required'/);
   assert.doesNotMatch(sql.slice(sql.indexOf("create or replace function public.admin_set_search_quota_limits_server"), sql.indexOf("create or replace function public.search_quota_authorize_special_user")), /quota_authorization_owner/);
@@ -36,7 +51,8 @@ test("identity registry migration is identity-free, private and server gated", a
   }
   assert.match(sql, /revoke all on function public\.admin_set_shelly_user\(uuid\) from public, anon, authenticated, service_role/);
   assert.match(sql, /grant execute on function public\.admin_set_search_quota_limits_server\(uuid, integer\) to service_role/);
-  assert.match(sql, /grant execute on function public\.admin_set_shelly_user_server\(uuid, uuid\) to service_role/);
+  assert.match(sql, /revoke all on function public\.admin_set_shelly_user_server\(uuid, uuid\) from public, anon, authenticated, service_role/);
+  assert.doesNotMatch(sql,/grant execute on function public\.admin_set_shelly_user_server\(uuid, uuid\) to service_role/);
   assert.match(sql, /drop function if exists public\.consume_search_daily_limit\(\);/);
   assert.match(sql, /drop function if exists public\.consume_search_daily_limit\(integer\);/);
   assert.doesNotMatch(sql, /drop function[^;]*cascade/i);

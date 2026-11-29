@@ -1,4 +1,4 @@
-import {config, statuses, loadMarkets, searchLeads, searchCompanyContacts, uniqueLeads, leadKey, repository, draftEmail, emailDraftSource, xlsxEncode, safeUrl, normalizeRecordForDisplay} from "./services.mjs";
+import {config, statuses, loadMarkets, searchLeads, searchCompanyContacts, uniqueLeads, leadKey, repository, draftEmail, emailDraftSource, xlsxEncode, safeUrl, normalizeRecordForDisplay, recordStorageErrorMessage} from "./services.mjs";
 import {createCloudStore} from "./cloud-storage.mjs";
 import {createAuthSessionCoordinator} from "./auth-session-coordinator.mjs";
 const {markets, failed:marketLoadFailed} = await loadMarkets();
@@ -26,7 +26,7 @@ const authCoordinator = createAuthSessionCoordinator({
   }
 });
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const sourceName = lead => lead.sourceType === "demo" ? "模拟样本" : "真实搜索";
+const sourceName = lead => lead.sourceType === "demo" ? "模拟样本" : config.browserTestMode ? "浏览器合成测试" : "真实搜索";
 const badge = lead => '<span class="badge ' + esc(lead.sourceType) + '">' + sourceName(lead) + '</span>';
 const recordFor = lead => normalizeRecordForDisplay(state.records[leadKey(lead)] || {status:statuses[0], saved:false, note:"", history:[]});
 const isSaved = record => record?.saved === true;
@@ -56,7 +56,7 @@ function notify(message) {
 try { state.records = repository.list(); } catch { notify("读取本地记录失败。"); }
 $("status-filter").insertAdjacentHTML("beforeend", options(""));
 $("live-option").disabled = !config.liveSearchEnabled;
-$("live-option").textContent = config.liveSearchEnabled ? "真实搜索（Staging 已验收）" : "真实搜索（待后端验收）";
+$("live-option").textContent = config.browserTestMode ? "浏览器模拟搜索（仅测试）" : config.liveSearchEnabled ? "真实搜索（Staging 已验收）" : "真实搜索（待后端验收）";
 if (marketLoadFailed) {
   $("market-search").disabled = true;
   $("market-list").disabled = true;
@@ -121,8 +121,8 @@ function updateRecord(lead, fields) {
       });
     }
     return true;
-  } catch {
-    notify("保存失败，请检查浏览器是否允许本地存储。");
+  } catch (error) {
+    notify(recordStorageErrorMessage(error));
     return false;
   }
 }
@@ -193,6 +193,7 @@ async function refreshQuota(generation = cloudSessionGeneration) {
 function renderQuota() {
   const panel = $("quota-panel");
   const adminForm = $("quota-admin-form");
+  const ownerForm = $("special-quota-form");
   const visible = repository.isCloudUser() && config.liveSearchEnabled;
   panel.hidden = !visible;
   if (!visible) return;
@@ -202,6 +203,7 @@ function renderQuota() {
   const canSeeSpecialQuota = quota?.is_quota_owner === true ||
     (quota?.is_quota_owner === undefined && quota?.is_admin && typeof quota?.shelly_user_configured === "boolean");
   specialQuotaStatus.hidden = !canSeeSpecialQuota;
+  ownerForm.hidden = quota?.is_quota_owner !== true;
   if (quota?.is_admin) adminForm.elements.namedItem("monthlyLimit").value = quota.monthly_limit;
   if (canSeeSpecialQuota) {
     const configured = typeof quota.special_quota_configured === "boolean"
@@ -274,6 +276,7 @@ if (cloud.isConfigured()) {
   }
   $("cloud-auth-form").onsubmit = async event => {
     event.preventDefault();
+    event.currentTarget.elements.namedItem("password").autocomplete = "current-password";
     const formData = new FormData(event.currentTarget);
     const submitButton = event.submitter || event.currentTarget.querySelector('[type="submit"]');
     await runAuthAction(submitButton, "正在登录…", "正在登录…", "登录失败，请检查邮箱和密码后重试。", async () => {
@@ -283,7 +286,9 @@ if (cloud.isConfigured()) {
     });
   };
   $("cloud-signup").onclick = async event => {
-    const formData = new FormData($("cloud-auth-form"));
+    const authForm = $("cloud-auth-form");
+    authForm.elements.namedItem("password").autocomplete = "new-password";
+    const formData = new FormData(authForm);
     const email = String(formData.get("email") || "").trim();
     const password = String(formData.get("password") || "");
     if (!email || password.length < 8) { notify("请填写邮箱和至少 8 位密码。"); return; }
@@ -371,7 +376,7 @@ function render() {
   $("search-button").textContent = searchInFlight ? "正在搜索…" : "搜索客户";
   renderQuota();
   $("workspace-mode").textContent = state.page === "search"
-    ? (state.mode === "live" ? "真实搜索" : "演示模式")
+    ? (state.mode === "live" ? (config.browserTestMode ? "浏览器测试" : "真实搜索") : "演示模式")
     : (repository.isCloudUser() ? "云端记录" : "本机记录");
   $("workspace-storage-label").textContent = repository.isCloudUser()
     ? "云端账号" : (cloud.isConfigured() ? "未登录" : "演示工作区");
@@ -386,7 +391,9 @@ function render() {
   $("mode-note").dataset.mode = mode;
   const modeMessage = {
     demo:"演示样本 · 公司、联系方式和 .example 链接均为模拟，供体验操作。",
-    live:config.liveSearchEnabled
+    live:config.browserTestMode
+      ? "浏览器模拟搜索 · 结果由本地合成接口生成，不代表真实搜索或 Staging 验收。"
+      : config.liveSearchEnabled
       ? "真实搜索已启用 · 请核对每条线索的公开来源。"
       : "真实搜索尚未通过 Staging 后端验收，当前只能使用演示样本；不会发送搜索请求。",
     records:repository.isCloudUser()
@@ -451,8 +458,43 @@ $("quota-admin-form").onsubmit = async event => {
     notify("配额更新失败：当前账号未获管理员授权或请求暂不可用。");
   }
 };
+$("special-quota-form").onsubmit = async event => {
+  event.preventDefault();
+  if (!repository.isCloudUser() || state.quota?.is_quota_owner !== true) {
+    notify("此操作仅限经 Staging 数据库确认的账号所有者。");
+    return;
+  }
+  const form = event.currentTarget;
+  const formData = new FormData(form);
+  const userId = String(formData.get("userId") || "").trim();
+  const reason = String(formData.get("reason") || "").trim();
+  const action = event.submitter?.value;
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(userId)) {
+    notify("请检查目标账号 Auth UUID 格式。");
+    return;
+  }
+  if (reason.length < 12 || reason.length > 500) {
+    notify("操作原因需填写 12–500 个字符，以便留存审计记录。");
+    return;
+  }
+  for (const button of form.querySelectorAll("button")) button.disabled = true;
+  try {
+    if (action === "authorize") await cloud.authorizeSpecialQuotaUser(userId, reason);
+    else if (action === "revoke") await cloud.revokeSpecialQuotaUser(userId, reason);
+    else throw new Error("invalid_action");
+    form.elements.namedItem("userId").value = "";
+    form.elements.namedItem("reason").value = "";
+    await refreshQuota();
+    notify(action === "authorize" ? "专属额度授权已保存。" : "专属额度授权已撤销。");
+  } catch {
+    notify("操作未完成：请确认所有者权限、数据库迁移状态和目标账号后重试。");
+  } finally {
+    for (const button of form.querySelectorAll("button")) button.disabled = false;
+  }
+};
 function showDetail(lead) {
   const record = recordFor(lead);
+  const contactSearchAvailable = lead.sourceType === "live" && !config.browserTestMode;
   $("detail-title").textContent = lead.name;
   const fields = [
     ["数据来源",badge(lead)], ["公司名称核实",esc(lead.nameStatus || "需确认公司主体")],
@@ -461,10 +503,10 @@ function showDetail(lead) {
     ["主营业务 / 搜索摘要",esc(lead.business)], ["搜索结果站点",link(lead.website, lead) + " · " + esc(lead.websiteStatus || "尚未核实为公司官网")], ["联系方式",esc(lead.contact || "未获取")],
     ["联系方式核实",esc(lead.contactStatus || (lead.contact ? "请人工核实" : "未获取"))],
     ["匹配理由",esc(lead.reason || "未获取")], ["来源链接",link(lead.source, lead)],
-    [lead.sourceType === "demo" ? "模拟来源日期" : "来源日期",esc(lead.date || "未获取")]
+    [lead.sourceType === "demo" || config.browserTestMode ? "模拟来源日期" : "来源日期",esc(lead.date || "未获取")]
   ];
-  const contactBlock = '<section class="contact-panel"><div class="section-heading"><div><h3>企业关键联系人</h3><p>采购负责人优先，同时查找公司老板与决策人。结果仅作线索，须核对来源。</p></div><button class="primary" id="find-contacts" ' + (lead.sourceType === "live" ? "" : "disabled") + '>按需挖掘</button></div>' +
-    (lead.sourceType !== "live" ? '<p class="contact-empty">演示公司为虚构样本，不能进行真实联系人搜索。</p>' : "") +
+  const contactBlock = '<section class="contact-panel"><div class="section-heading"><div><h3>企业关键联系人</h3><p>采购负责人优先，同时查找公司老板与决策人。结果仅作线索，须核对来源。</p></div><button class="primary" id="find-contacts" ' + (contactSearchAvailable ? "" : "disabled") + '>按需挖掘</button></div>' +
+    (!contactSearchAvailable ? '<p class="contact-empty">' + (config.browserTestMode ? "浏览器合成测试结果不支持真实联系人挖掘。" : "演示公司为虚构样本，不能进行真实联系人搜索。") + '</p>' : "") +
     (record.contactSearchError ? '<p class="contact-empty">' + esc(record.contactSearchError) + '</p>' : "") +
     (record.contacts?.length ? '<div class="contact-list">' + record.contacts.map((contact,index) => '<article class="contact-card"><div><strong>' + esc(contact.name || "姓名未识别") + '</strong><span class="badge">' + esc(contact.target || "联系人") + '</span></div><p>' + esc(contact.position || "职位待核实") + ' · ' + esc(contact.country || "国家待核实") + '</p><p>匹配度 ' + esc(contact.matchScore) + '/100 · ' + esc(contact.verificationStatus || "待核实") + '</p><p>' + (contact.socialUrl ? link(contact.socialUrl,lead) : "未找到公开 LinkedIn / Facebook 主页") + (contact.email ? ' · ' + esc(contact.email) : "") + (contact.phone ? ' · ' + esc(contact.phone) : "") + '</p><p>证据来源：' + link(contact.evidenceSource,lead) + '</p><small>' + esc(contact.evidence || "") + '</small><div class="contact-verify"><button data-contact-verify="' + index + '" data-status="' + (contact.verificationStatus === "已核实" ? "待核实" : "已核实") + '">' + (contact.verificationStatus === "已核实" ? "恢复待核实" : "人工核实后标记已核实") + '</button></div></article>').join("") + '</div>' : '<p class="contact-empty">' + (record.contactsSearchedAt ? (record.contactSearchStatus === "未找到" ? "未找到有证据的联系人。" : "联系人待核实。") + ' 搜索时间：' + esc(new Date(record.contactsSearchedAt).toLocaleString("zh-CN")) : "尚未挖掘。") + '</p>') + '</section>';
   $("detail-body").innerHTML = '<div class="detail-grid">' + fields.map(([key,value]) => '<div><b>' + key + '</b>' + value + '</div>').join("") + '</div>' + contactBlock +

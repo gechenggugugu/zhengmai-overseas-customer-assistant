@@ -38,7 +38,7 @@ test("identity-neutral quota migration installs after 002 without the private le
              has_function_privilege('service_role','public.admin_set_search_quota_limits_server(uuid,integer)','execute') as server_monthly_callable,
              has_function_privilege('service_role','public.admin_set_shelly_user_server(uuid,uuid)','execute') as server_special_callable
     `);
-    assert.deepEqual(acl, {old_shelly_callable:false,server_monthly_callable:true,server_special_callable:true});
+    assert.deepEqual(acl, {old_shelly_callable:false,server_monthly_callable:true,server_special_callable:false});
 
     await db.exec("set role authenticated");
     try {
@@ -53,9 +53,7 @@ test("identity-neutral quota migration installs after 002 without the private le
     } finally { await db.exec("reset role"); }
     await db.exec("set role service_role");
     try {
-      await assert.rejects(db.query("select public.admin_set_shelly_user_server($1,$2)", [admin,special]), {code:"42501"});
-      const {rows:[row]} = await db.query("select public.admin_set_shelly_user_server($1,$2) as result", [owner,special]);
-      assert.deepEqual(row.result, {configured:true});
+      await assert.rejects(db.query("select public.admin_set_shelly_user_server($1,$2)", [owner,special]), {code:"42501"});
       await assert.rejects(db.query("select public.admin_set_search_quota_limits_server($1,$2)", [user,900]), {code:"42501"});
       await db.query("select public.admin_set_search_quota_limits_server($1,$2)", [admin,900]);
     } finally { await db.exec("reset role"); }
