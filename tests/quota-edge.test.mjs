@@ -49,6 +49,51 @@ test("Edge handler uses the verified owner and settles provider errors and cance
         assert.equal(calls,0);
       } finally { env.SUPABASE_URL = previousUrl; }
     });
+    await t.test("contact discovery returns only source-backed records and settles one reserved search", async () => {
+      const contactRequestId = randomUUID();
+      const source = "https://acme.example.test/team/jane-doe";
+      const unrelatedSource = "https://other.example.test/profile/john-doe";
+      const calls = [];
+      globalThis.fetch = async (input, options = {}) => {
+        if (input === url + "/auth/v1/user") return Response.json({id:user});
+        if (input.startsWith(url + "/rest/v1/rpc/")) {
+          const name = input.split("/").at(-1).split("_")[0];
+          calls.push(name);
+          const args = JSON.parse(options.body);
+          assert.equal(args.p_user_id,user);
+          assert.equal(args.p_request_id,contactRequestId);
+          return Response.json(name === "reserve" ? {ok:true} : {confirmed:true});
+        }
+        if (String(input).startsWith("https://api.tavily.com/")) {
+          const search = JSON.parse(options.body);
+          assert.match(search.query,/"Acme Bakery"/);
+          return Response.json({results:[
+            {url:source,title:"Jane Doe - Procurement Manager - Acme Bakery",content:"Acme Bakery procurement contact. jane@acme.example.test Phone: +1 555 123 4567"},
+            {url:unrelatedSource,title:"John Doe - Procurement Manager",content:"Unrelated company procurement contact. unrelated@example.test"}
+          ],usage:{credits:1}});
+        }
+        throw Error("Unexpected test destination");
+      };
+      const response = await handler(new Request(url + "/functions/v1/leads-search", {
+        method:"POST",headers:{Authorization:"Bearer test-user"},
+        body:JSON.stringify({requestId:contactRequestId,action:"contacts",company:{name:"Acme Bakery",website:"https://acme.example.test",market:"US"}})
+      }));
+      assert.equal(response.status,200);
+      const body = await response.json();
+      assert.equal(body.contacts.length,1);
+      assert.deepEqual(calls,["reserve","confirm"]);
+      assert.equal(body.contacts[0].name,"Jane Doe");
+      assert.equal(body.contacts[0].position,"Procurement Manager");
+      assert.equal(body.contacts[0].email,"jane@acme.example.test");
+      assert.equal(body.contacts[0].phone,"+1 555 123 4567");
+      assert.equal(body.contacts[0].country,"美国");
+      assert.equal(body.contacts[0].evidenceSource,source);
+      assert.equal(body.contacts[0].verificationStatus,"待核实");
+      assert.match(body.contacts[0].evidence,/Acme Bakery procurement contact/);
+      assert.equal(body.usage.apiCredits,1);
+      assert.equal(body.usage.cacheHit,false);
+      assert.doesNotMatch(JSON.stringify(body),/test-server|p_attempt_id/);
+    });
     for (const [scenario, expectedStatus, settlement] of [
       ["success", 200, "confirm"], ["http", 502, "refund"], ["bad-json", 502, "refund"],
       ["bad-result", 502, "refund"], ["timeout", 502, "refund"], ["cancel", 499, "refund"]
