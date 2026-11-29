@@ -1,0 +1,34 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Install isolated PostgreSQL test engine
+        run: |
+          npm install --prefix "$RUNNER_TEMP/zhengmai-test" --no-save --no-package-lock @electric-sql/pglite@0.3.14
+          echo "QUOTA_TEST_PGLITE_PATH=$RUNNER_TEMP/zhengmai-test/node_modules/@electric-sql/pglite/dist/index.cjs" >> "$GITHUB_ENV"
+      - name: Run complete Node test suite
+        run: node --test tests/*.test.mjs
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.8
+      - name: Type check Edge Functions without remote imports
+        run: deno check --no-config --no-remote backend/supabase/functions/leads-search/index.ts backend/supabase/functions/quota-admin/index.ts
+      - name: Exercise Edge Function with mocked Auth and provider
+        run: deno test --no-config --allow-net=127.0.0.1 tests/edge-deno-smoke.mjs
