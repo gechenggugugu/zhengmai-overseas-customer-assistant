@@ -117,11 +117,9 @@ test("saved-record ARIA state serializes only a strict boolean", async () => {
 test("search function enforces the Tavily-only zero-cost provider and never fabricates contacts", async () => {
   const fn=await read("../backend/supabase/functions/leads-search/index.ts");
   const env=await read("../backend/supabase/functions/.env.example");
-  const reviewEnv=await read("../review/source/backend/supabase/functions/.env.example");
   assert.match(fn,/if \(provider !== "tavily"\)/);
   assert.match(fn,/fetch\("https:\/\/api\.tavily\.com\/search"/);
   assert.doesNotMatch(env,/^SEARCH_API_URL=/m);
-  assert.doesNotMatch(reviewEnv,/^SEARCH_API_URL=/m);
   assert.doesNotMatch(fn,/api\.search\.brave\.com|X-Subscription-Token/);
   // One Tavily basic request per action avoids silently multiplying provider
   // calls; actual Credits remain the value reported by the provider response.
@@ -132,17 +130,12 @@ test("search function enforces the Tavily-only zero-cost provider and never fabr
   assert.match(fn,/matchScore:score/);
 });
 
-test("historical review packages are marked stale and legacy search fails closed", async () => {
-  const legacyFn=await read("../review/source/backend/supabase/functions/leads-search/index.ts");
-  const sourceReadme=await read("../review/source/README.md");
-  const backendReadme=await read("../review/source/backend/README.md");
-  const portableReadme=await read("../review/portable/README.md");
-  const guard=legacyFn.indexOf('legacy_review_snapshot_not_deployable');
-  assert.ok(guard >= 0);
-  assert.ok(guard < legacyFn.indexOf('fetch('), "legacy handler must stop before any upstream request");
-  assert.match(sourceReadme,/历史审查快照：禁止部署或发布/);
-  assert.match(backendReadme,/历史审查快照：禁止部署或发布/);
-  assert.match(portableReadme,/不是当前发布包/);
+test("public deployment manifests exclude historical review snapshots", async () => {
+  const [site, backend] = await Promise.all([
+    read("../site-files.json"), read("../backend/deployment/public-backend-source-manifest.json")
+  ]);
+  assert.doesNotMatch(site,/review\//i);
+  assert.doesNotMatch(backend,/review\//i);
 });
 
 test("search provider guidance uses a no-charge Tavily plan and does not recommend PAYG", async () => {
