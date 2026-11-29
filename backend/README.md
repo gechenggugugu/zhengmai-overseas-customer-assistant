@@ -99,7 +99,7 @@ Staging 部署前只核对所需 Secrets 名称/存在状态，不读取或记�
 
 ## 本地验证
 
-从项目根目录用 Node.js 24 运行 `node --test tests/*.test.mjs`。若要运行实际 SQL 测试，将 `QUOTA_TEST_PGLITE_PATH` 指向本机 PGlite 0.3.14 的 `dist/index.js`，然后运行同一命令。测试使用内存数据库和模拟的 Auth、搜索供应商，不连接 Supabase。
+从项目根目录用 Node.js 22（与 CI 保持一致）或更高版本 运行 `node --test tests/*.test.mjs`。若要运行实际 SQL 测试，将 `QUOTA_TEST_PGLITE_PATH` 指向本机 PGlite 0.3.14 的 `dist/index.js`，然后运行同一命令。测试使用内存数据库和模拟的 Auth、搜索供应商，不连接 Supabase。
 
 发布前也应使用 Deno 检查两个函数的类型并运行本机 HTTP 测试：
 
